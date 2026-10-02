@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Lab Calculator</string>
+    <string name="channel_timelapse_name">Time-Lapse Service</string>
+    <string name="channel_timelapse_desc">Active background camera capture service</string>
+    <string name="channel_timelapse_alerts_name">Time-Lapse Alerts</string>
+    <string name="channel_timelapse_alerts_desc">Notifications when captures finish or errors occur</string>
+    <string name="notification_timelapse_title">Time-Lapse in Progress</string>
+    <string name="notification_timelapse_running">Captured %1$d photos (%2$s remaining)</string>
+    <string name="action_timelapse_stop">Stop Session</string>
+</resources>

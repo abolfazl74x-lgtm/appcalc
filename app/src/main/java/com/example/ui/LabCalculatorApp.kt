@@ -1,0 +1,966 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.navigation.NavType
+import com.example.ui.calculators.labtape.CalcArchiveScreen
+import com.example.ui.calculators.labtape.SmartLabTapeScreen
+import com.example.ui.calculators.labtape.SmartTapeCalculatorScreen
+import com.example.ui.calculators.buffer.BufferLibraryScreen
+import com.example.ui.calculators.buffer.BufferCalculatorScreen
+import com.example.ui.calculators.buffer.BufferViewModel
+import com.example.ui.calculators.solvent.SolventScreen
+import com.example.ui.calculators.solvent.SolventViewModel
+import com.example.ui.calculators.dilution.DilutionCalculatorScreen
+import com.example.ui.calculators.dilution.DilutionViewModel
+import com.example.ui.calculators.serialdilution.SerialDilutionCalculatorScreen
+import com.example.ui.calculators.serialdilution.SerialDilutionViewModel
+import com.example.ui.calculators.titration.TitrationCalculatorScreen
+import com.example.ui.calculators.titration.TitrationViewModel
+import com.example.ui.calculators.molarmassgas.MolarMassGasCalculatorScreen
+import com.example.ui.calculators.molarmassgas.MolarMassGasViewModel
+import com.example.ui.calculators.saltdissolution.SaltDissolutionScreen
+import com.example.ui.calculators.saltdissolution.SaltDissolutionViewModel
+import com.example.ui.calculators.solubility.SolubilityPredictorScreen
+import com.example.ui.calculators.raman.RamanAnalyzerScreen
+import com.example.ui.calculators.raman.RamanAnalyzerViewModel
+import com.example.ui.calculators.nmr.NmrAnalyzerScreen
+import com.example.ui.calculators.nmr.NmrAnalyzerViewModel
+import com.example.ui.calculators.carbonnmr.CarbonNmrAnalyzerScreen
+import com.example.ui.calculators.carbonnmr.CarbonNmrAnalyzerViewModel
+import com.example.ui.calculators.heteroatomnmr.HeteroatomNmrScreen
+import com.example.ui.calculators.heteroatomnmr.HeteroatomNmrViewModel
+import com.example.ui.calculators.structure.StructureAnalyzerScreen
+import com.example.ui.calculators.structure.StructureAnalyzerViewModel
+import com.example.ui.calculators.normality.NormalityCalculatorScreen
+import com.example.ui.calculators.normality.NormalityViewModel
+import com.example.ui.calculators.molality.MolalityCalculatorScreen
+import com.example.ui.calculators.molality.MolalityViewModel
+import com.example.ui.calculators.ppmtomolarity.PpmToMolarityCalculatorScreen
+import com.example.ui.calculators.ppmtomolarity.PpmToMolarityViewModel
+import com.example.ui.calculators.equationbalancer.ChemicalEquationBalancerScreen
+import com.example.ui.calculators.equationbalancer.ChemicalEquationBalancerViewModel
+import com.example.ui.calculators.atomeconomy.AtomEconomyCalculatorScreen
+import com.example.ui.calculators.atomeconomy.AtomEconomyViewModel
+import com.example.ui.calculators.molarmass.MolarMassCalculatorScreen
+import com.example.ui.calculators.molarmass.MolarMassViewModel
+import com.example.ui.calculators.universalstoichiometry.UniversalStoichiometryScreen
+import com.example.ui.calculators.universalstoichiometry.UniversalStoichiometryViewModel
+import com.example.ui.calculators.molarity.MolarityCalculatorScreen
+import com.example.ui.calculators.molarity.MolarityViewModel
+import com.example.ui.calculators.concentration.ConcentrationCalculatorScreen
+import com.example.ui.calculators.concentration.ConcentrationViewModel
+import com.example.ui.calculators.ir.IrLookupScreen
+import com.example.ui.calculators.ir.IrLookupViewModel
+import com.example.ui.databases.ChemicalDatabasesScreen
+import com.example.ui.databases.ChemicalDatabasesViewModel
+import com.example.ui.references.ScientificReferenceCenterScreen
+import com.example.ui.calculators.reagentselector.ReagentSelectorScreen
+import com.example.ui.calculators.reagentselector.ReagentSelectorViewModel
+import com.example.ui.calculators.reagentselector.SmartSynthesisPredictorScreen
+import com.example.data.reagents.ReagentRepository
+import com.example.ui.dashboard.DashboardScreen
+import com.example.ui.dashboard.CategoryListScreen
+import com.example.ui.dashboard.DashboardViewModel
+import com.example.ui.dashboard.LocalDashboardViewModel
+import com.example.ui.audiologger.DualVoiceLoggerScreen
+import com.example.ui.workflow.WorkflowMindMapScreen
+import com.example.ui.workflow.WorkflowListScreen
+import androidx.compose.runtime.CompositionLocalProvider
+
+import com.example.ui.calculators.unitconverter.UnitConverterScreen
+import com.example.ui.calculators.unitconverter.UnitConverterViewModel
+import com.example.ui.calculators.calibration.CalibrationScreen
+import com.example.ui.calculators.calibration.CalibrationViewModel
+import com.example.ui.calculators.phstrip.PhStripScreen
+import com.example.ui.calculators.phstrip.InteractiveCalibrationScreen
+import com.example.ui.calculators.phstrip.PhAnalyzerViewModel
+import com.example.ui.calculators.periodictable.PeriodicTableScreen
+import com.example.ui.calculators.periodictable.PeriodicTableViewModel
+import com.example.ui.calculators.stopwatch.StopwatchScreen
+import com.example.ui.calculators.stopwatch.StopwatchViewModel
+import com.example.ui.calculators.multitimer.LabTimerScreen
+import com.example.ui.calculators.multitimer.LabTimerViewModel
+import com.example.ui.safety.Nfpa704Screen
+import com.example.ui.safety.ChemicalIncompatibilityScreen
+import com.example.ui.safety.emergency.EmergencyFirstAidScreen
+import com.example.ui.safety.sds.OfflineSdsScreen
+import com.example.ui.safety.sds.OfflineSdsViewModel
+import com.example.ui.safety.GhsHazardSymbolsScreen
+import com.example.ui.safety.cleaning.CleaningGuideScreen
+import com.example.ui.calculators.physical.kinetics.ChemicalKineticsScreen
+import com.example.ui.calculators.physical.kinetics.ChemicalKineticsViewModel
+import com.example.ui.calculators.physical.thermo.ThermodynamicsScreen
+import com.example.ui.calculators.physical.thermo.ThermodynamicsViewModel
+import com.example.ui.calculators.physical.colligative.ColligativePropertiesScreen
+import com.example.ui.calculators.physical.colligative.ColligativePropertiesViewModel
+import com.example.ui.calculators.physical.electro.ElectrochemistryScreen
+import com.example.ui.calculators.physical.electro.ElectrochemistryViewModel
+import com.example.ui.calculators.physical.realgas.RealGasesScreen
+import com.example.ui.calculators.physical.realgas.RealGasesViewModel
+import com.example.ui.calculators.physical.spectro.BeerLambertScreen
+import com.example.ui.calculators.physical.spectro.BeerLambertViewModel
+import com.example.ui.wellness.pomodoro.LabPomodoroScreen
+import com.example.ui.wellness.pomodoro.LabPomodoroViewModel
+import com.example.ui.wellness.tracker.CaffeineHydrationScreen
+import com.example.ui.wellness.tracker.CaffeineHydrationViewModel
+import com.example.ui.wellness.ergonomics.ErgonomicsCoachScreen
+import com.example.ui.wellness.ergonomics.ErgonomicsCoachViewModel
+import com.example.ui.wellness.soundscapes.SoundscapesScreen
+import com.example.ui.wellness.soundscapes.SoundscapesViewModel
+import com.example.ui.wellness.labflow.LabFlowScreen
+import com.example.ui.wellness.labflow.LabFlowViewModel
+import com.example.ui.wellness.cipherlab.CipherLabScreen
+import com.example.ui.wellness.cipherlab.CipherLabViewModel
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.currentBackStackEntryAsState
+import com.example.ui.easteregg.MicroBeakerManager
+import com.example.ui.easteregg.MicroBeakerOverlay
+import com.example.ui.easteregg.MicroBeakerRewardDialog
+
+@Composable
+fun LabCalculatorApp() {
+    val navController = rememberNavController()
+    val dashboardViewModel: DashboardViewModel = viewModel()
+    val context = LocalContext.current
+    val beakerManager = remember { MicroBeakerManager.getInstance(context) }
+    val beakerState by beakerManager.state.collectAsStateWithLifecycle()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalDashboardViewModel provides dashboardViewModel) {
+            NavHost(navController = navController, startDestination = "dashboard") {
+        composable("dashboard") {
+            DashboardScreen(
+                dashboardViewModel = dashboardViewModel,
+                onNavigateToCategory = { categoryIdentifier ->
+                    val encoded = try {
+                        java.net.URLEncoder.encode(categoryIdentifier, "UTF-8")
+                    } catch (e: Exception) {
+                        categoryIdentifier
+                    }
+                    navController.navigate("category/$encoded")
+                },
+                onNavigateToCalculator = { route ->
+                    navController.navigate(route)
+                },
+                onNavigateToFavorites = {
+                    navController.navigate("favorites")
+                },
+                onNavigateToNotebook = {
+                    navController.navigate("notebook")
+                },
+                onNavigateToWorkflow = {
+                    navController.navigate("project_workflow")
+                },
+                onNavigateToEmergency = {
+                    navController.navigate("emergency_first_aid")
+                },
+                onNavigateToLabCalculator = {
+                    navController.navigate("lab_calculator")
+                }
+            )
+        }
+        
+        composable("smart_tape") {
+            CalcArchiveScreen(
+                onBack = { navController.navigateUp() },
+                onNewTape = { navController.navigate("smart_lab_tape_calculator?tapeId=new") },
+                onOpenTape = { tapeId -> navController.navigate("smart_lab_tape_calculator?tapeId=$tapeId") }
+            )
+        }
+
+        composable("lab_calculator") {
+            CalcArchiveScreen(
+                onBack = { navController.navigateUp() },
+                onNewTape = { navController.navigate("smart_lab_tape_calculator?tapeId=new") },
+                onOpenTape = { tapeId -> navController.navigate("smart_lab_tape_calculator?tapeId=$tapeId") }
+            )
+        }
+
+        composable("calc_archive") {
+            CalcArchiveScreen(
+                onBack = { navController.navigateUp() },
+                onNewTape = { navController.navigate("smart_lab_tape_calculator?tapeId=new") },
+                onOpenTape = { tapeId -> navController.navigate("smart_lab_tape_calculator?tapeId=$tapeId") }
+            )
+        }
+
+        composable(
+            route = "smart_lab_tape_calculator?tapeId={tapeId}",
+            arguments = listOf(
+                navArgument("tapeId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { backStackEntry ->
+            val tapeId = backStackEntry.arguments?.getString("tapeId")
+            SmartLabTapeScreen(
+                tapeId = tapeId,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable(
+            route = "smart_tape_calculator?tapeId={tapeId}",
+            arguments = listOf(
+                navArgument("tapeId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { backStackEntry ->
+            val tapeId = backStackEntry.arguments?.getString("tapeId")
+            SmartTapeCalculatorScreen(
+                tapeId = tapeId,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable(
+            route = "smart_lab_tape_calculator/{tapeId}",
+            arguments = listOf(
+                navArgument("tapeId") {
+                    type = NavType.StringType
+                }
+            )
+        ) { backStackEntry ->
+            val tapeId = backStackEntry.arguments?.getString("tapeId")
+            SmartLabTapeScreen(
+                tapeId = tapeId,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("favorites") {
+            com.example.ui.dashboard.FavoritesScreen(
+                dashboardViewModel = dashboardViewModel,
+                onNavigateToCalculator = { route -> navController.navigate(route) },
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("notebook") {
+            val viewModel: com.example.ui.notebook.LabNotebookViewModel = viewModel()
+            com.example.ui.notebook.NoteListScreen(
+                viewModel = viewModel,
+                onNavigateToEditor = { noteId ->
+                    navController.navigate("notebook_edit/$noteId")
+                },
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable(
+            "notebook_edit/{noteId}",
+            arguments = listOf(navArgument("noteId") { type = NavType.IntType })
+        ) { backStackEntry ->
+            val noteId = backStackEntry.arguments?.getInt("noteId") ?: -1
+            val viewModel: com.example.ui.notebook.LabNotebookViewModel = viewModel()
+            com.example.ui.notebook.LabNotebookScreen(
+                noteId = noteId,
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("periodic_table") {
+            val viewModel: PeriodicTableViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            PeriodicTableScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("stopwatch") {
+            val viewModel: StopwatchViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            StopwatchScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("multitimer") {
+            val viewModel: LabTimerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            LabTimerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("nfpa_704") {
+            Nfpa704Screen(onBack = { navController.navigateUp() })
+        }
+        
+        composable("chemical_incompatibility") {
+            ChemicalIncompatibilityScreen(onBack = { navController.navigateUp() })
+        }
+        
+        composable("emergency_first_aid") {
+            val viewModel: com.example.ui.safety.emergency.EmergencyFirstAidViewModel = viewModel()
+            com.example.ui.safety.emergency.EmergencyFirstAidScreen(viewModel = viewModel, onBack = { navController.navigateUp() })
+        }
+        
+        composable("ghs_symbols") {
+            GhsHazardSymbolsScreen(onBack = { navController.navigateUp() })
+        }
+        
+        composable("labware_cleaning_guide") { CleaningGuideScreen(onBack = { navController.navigateUp() }) }
+        composable("offline_sds") {
+            val viewModel: OfflineSdsViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            OfflineSdsScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable(
+            "category/{categoryName}",
+            arguments = listOf(navArgument("categoryName") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val raw = backStackEntry.arguments?.getString("categoryName") ?: ""
+            val categoryName = try {
+                java.net.URLDecoder.decode(raw, "UTF-8")
+            } catch (e: Exception) {
+                raw
+            }
+            CategoryListScreen(
+                categoryName = categoryName,
+                dashboardViewModel = dashboardViewModel,
+                onNavigate = { route -> navController.navigate(route) },
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("solubility_predictor") {
+            SolubilityPredictorScreen(onBack = { navController.navigateUp() })
+        }
+        composable("salt_dissolution") {
+            val viewModel: SaltDissolutionViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            SaltDissolutionScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("molarity") {
+            val viewModel: MolarityViewModel = viewModel()
+            MolarityCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("solution_dilution") {
+            val viewModel: DilutionViewModel = viewModel()
+            DilutionCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("species_concentration") {
+            com.example.ui.calculators.speciesconcentration.SpeciesConcentrationScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("serial_dilution") {
+            val viewModel: SerialDilutionViewModel = viewModel()
+            SerialDilutionCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("concentration") {
+            val viewModel: ConcentrationViewModel = viewModel()
+            ConcentrationCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("titration") {
+            val viewModel: TitrationViewModel = viewModel()
+            TitrationCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("molar_mass_gas") {
+            val viewModel: MolarMassGasViewModel = viewModel()
+            MolarMassGasCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("atom_economy") {
+            val viewModel: AtomEconomyViewModel = viewModel()
+            AtomEconomyCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("molar_mass") {
+            val viewModel: MolarMassViewModel = viewModel()
+            MolarMassCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("universal_stoichiometry") {
+            val viewModel: UniversalStoichiometryViewModel = viewModel()
+            UniversalStoichiometryScreen(
+                viewModel = viewModel,
+                dashboardViewModel = dashboardViewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("grams_moles") {
+            val viewModel: UniversalStoichiometryViewModel = viewModel()
+            UniversalStoichiometryScreen(
+                viewModel = viewModel,
+                dashboardViewModel = dashboardViewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("moles_atoms") {
+            val viewModel: UniversalStoichiometryViewModel = viewModel()
+            UniversalStoichiometryScreen(
+                viewModel = viewModel,
+                dashboardViewModel = dashboardViewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("normality") {
+            val viewModel: NormalityViewModel = viewModel()
+            NormalityCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("molality") {
+            val viewModel: MolalityViewModel = viewModel()
+            MolalityCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("ppm_molarity") {
+            val viewModel: PpmToMolarityViewModel = viewModel()
+            PpmToMolarityCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        // Stubs for other calculators
+        composable("structure_analyzer") {
+            val viewModel: StructureAnalyzerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            StructureAnalyzerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("heteroatom_nmr_analyzer") {
+            val viewModel: HeteroatomNmrViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            HeteroatomNmrScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("carbon_nmr_analyzer") {
+            val viewModel: CarbonNmrAnalyzerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            CarbonNmrAnalyzerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("nmr_analyzer") {
+            val viewModel: NmrAnalyzerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            NmrAnalyzerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("raman_analyzer") {
+            val viewModel: RamanAnalyzerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            RamanAnalyzerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("ir_lookup") {
+            val viewModel: IrLookupViewModel = viewModel()
+            IrLookupScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("buffer_ph") {
+            BufferLibraryScreen(
+                onNavigateToCalculator = { bufferId -> 
+                    navController.navigate("buffer_calculator/$bufferId")
+                },
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("solvent_miscibility") {
+            val viewModel: SolventViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            SolventScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("eds_analyzer") {
+            val viewModel: com.example.ui.calculators.eds.EdsViewModel = viewModel()
+            com.example.ui.calculators.eds.EdsAnalyzerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("material_analysis") {
+            val viewModel: com.example.ui.calculators.materialanalysis.MaterialAnalysisViewModel = viewModel()
+            com.example.ui.calculators.materialanalysis.MaterialAnalysisScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable(
+            "buffer_calculator/{bufferId}",
+            arguments = listOf(navArgument("bufferId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val bufferId = backStackEntry.arguments?.getString("bufferId") ?: ""
+            val viewModel: BufferViewModel = viewModel()
+            BufferCalculatorScreen(
+                bufferId = bufferId,
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("yield") {
+            val viewModel: com.example.ui.calculators.percentyield.PercentYieldViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            com.example.ui.calculators.percentyield.PercentYieldCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() },
+                initialTab = "theoretical"
+            )
+        }
+        composable("percent_yield") {
+            val viewModel: com.example.ui.calculators.percentyield.PercentYieldViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            com.example.ui.calculators.percentyield.PercentYieldCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() },
+                initialTab = "all"
+            )
+        }
+        composable("limiting_reactant") {
+            val viewModel: com.example.ui.calculators.percentyield.PercentYieldViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            com.example.ui.calculators.percentyield.PercentYieldCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() },
+                initialTab = "limiting"
+            )
+        }
+        composable("/reactions/ton-tof") {
+            val viewModel: com.example.ui.calculators.tontof.TonTofViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            com.example.ui.calculators.tontof.TonTofCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("ton_tof") {
+            val viewModel: com.example.ui.calculators.tontof.TonTofViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            com.example.ui.calculators.tontof.TonTofCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("ph_h_ion") {
+            val viewModel: com.example.ui.calculators.ph.PHViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            com.example.ui.calculators.ph.PHCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("pka") {
+            val viewModel: com.example.ui.calculators.pka.PKaViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            com.example.ui.calculators.pka.PKaCalculatorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("osmotic_pressure") {
+            val viewModel: ColligativePropertiesViewModel = viewModel()
+            ColligativePropertiesScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("chemical_kinetics") {
+            val viewModel: ChemicalKineticsViewModel = viewModel()
+            ChemicalKineticsScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("thermodynamics") {
+            val viewModel: ThermodynamicsViewModel = viewModel()
+            ThermodynamicsScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("colligative_properties") {
+            val viewModel: ColligativePropertiesViewModel = viewModel()
+            ColligativePropertiesScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("electrochemistry") {
+            val viewModel: ElectrochemistryViewModel = viewModel()
+            ElectrochemistryScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("real_gases") {
+            val viewModel: RealGasesViewModel = viewModel()
+            RealGasesScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("beer_lambert") {
+            val viewModel: BeerLambertViewModel = viewModel()
+            BeerLambertScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("unit_converter") {
+            val viewModel: UnitConverterViewModel = viewModel()
+            UnitConverterScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable(
+            route = "color_meter?target={target}",
+            arguments = listOf(
+                navArgument("target") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { backStackEntry ->
+            val target = backStackEntry.arguments?.getString("target")
+            com.example.colorimeter.ColorMeterScreen(
+                onBack = { navController.navigateUp() },
+                captureTarget = target,
+                onColorSelected = { hex, targetSlot ->
+                    navController.previousBackStackEntry
+                        ?.savedStateHandle
+                        ?.set("captured_color_hex", hex)
+                    navController.previousBackStackEntry
+                        ?.savedStateHandle
+                        ?.set("capture_target", targetSlot)
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        composable("color_difference") {
+            com.example.colorimeter.difference.ColorDifferenceScreen(
+                onBack = { navController.navigateUp() },
+                onNavigateToColorimeter = { targetSlot ->
+                    navController.navigate("color_meter?target=$targetSlot")
+                },
+                navController = navController
+            )
+        }
+        composable("lux_meter") {
+            com.example.ui.calculators.luxmeter.LuxMeterScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("timelapse") {
+            com.example.timelapse.ui.TimelapseScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+                
+        composable("chemical_databases") {
+            val viewModel: ChemicalDatabasesViewModel = viewModel()
+            ChemicalDatabasesScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("scientific_reference_center") {
+            com.example.ui.references.ScientificReferenceScreen(
+                onBack = { navController.navigateUp() },
+                onNavigateToPublisherSearch = { navController.navigate("online_publisher_search") }
+            )
+        }
+
+        composable("online_publisher_search") {
+            com.example.ui.references.PublisherSearchScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        
+        composable("chemical_equation_balancer") {
+            val viewModel: ChemicalEquationBalancerViewModel = viewModel()
+            ChemicalEquationBalancerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("reagent_selector_screen") {
+            val viewModel: ReagentSelectorViewModel = viewModel()
+            ReagentSelectorScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("smart_synthesis_predictor") {
+            SmartSynthesisPredictorScreen(
+                reagents = ReagentRepository.allReagents,
+                onBack = { navController.navigateUp() }
+            )
+        }
+
+        composable("project_workflow") {
+            WorkflowListScreen(
+                onOpenProject = { projectId ->
+                    navController.navigate("workflow_editor/$projectId")
+                }
+            )
+        }
+        
+        composable(
+            "workflow_editor/{projectId}",
+            arguments = listOf(navArgument("projectId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
+            WorkflowMindMapScreen(
+                projectId = projectId,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("audio_logger") {
+            DualVoiceLoggerScreen(onBack = { navController.navigateUp() })
+        }
+        composable("voice-lab-copilot") {
+            com.example.ui.ai.AiCopilotScreen(
+                onBack = { navController.navigateUp() },
+                onNavigateToCalculator = { route -> navController.navigate(route) },
+                onNavigateToDualLogger = { navController.navigate("audio_logger") }
+            )
+        }
+        composable("voice_lab_copilot") {
+            com.example.ui.ai.AiCopilotScreen(
+                onBack = { navController.navigateUp() },
+                onNavigateToCalculator = { route -> navController.navigate(route) },
+                onNavigateToDualLogger = { navController.navigate("audio_logger") }
+            )
+        }
+        composable("ai_copilot") {
+            com.example.ui.ai.AiCopilotScreen(
+                onBack = { navController.navigateUp() },
+                onNavigateToCalculator = { route -> navController.navigate(route) },
+                onNavigateToDualLogger = { navController.navigate("audio_logger") }
+            )
+        }
+        composable("ai_key_vault") {
+            com.example.ui.ai.AiKeyVaultScreen(onBack = { navController.navigateUp() })
+        }
+        composable("ai_settings") {
+            com.example.ui.ai.AiKeyVaultScreen(onBack = { navController.navigateUp() })
+        }
+        composable("spectra-vision-analyzer") {
+            com.example.ui.ai.spectra.SpectraVisionAnalyzerScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("spectra_vision_analyzer") {
+            com.example.ui.ai.spectra.SpectraVisionAnalyzerScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("digital_ruler") {
+            com.example.ui.calculators.ruler.DigitalRulerScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+        
+        composable("calibration_curve") {
+            val viewModel: CalibrationViewModel = viewModel()
+            CalibrationScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("ph_strip_analyzer") {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val viewModel: PhAnalyzerViewModel = viewModel(factory = com.example.ui.calculators.phstrip.PhAnalyzerViewModelFactory(context.applicationContext as android.app.Application))
+            PhStripScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("ph_strip_calibration") {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val viewModel: PhAnalyzerViewModel = viewModel(factory = com.example.ui.calculators.phstrip.PhAnalyzerViewModelFactory(context.applicationContext as android.app.Application))
+            InteractiveCalibrationScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("lab_pomodoro") {
+            val viewModel: LabPomodoroViewModel = viewModel()
+            LabPomodoroScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("caffeine_hydration") {
+            val viewModel: CaffeineHydrationViewModel = viewModel()
+            CaffeineHydrationScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("ergonomics_stretch") {
+            val viewModel: ErgonomicsCoachViewModel = viewModel()
+            ErgonomicsCoachScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("ambient_soundscapes") {
+            val viewModel: SoundscapesViewModel = viewModel()
+            SoundscapesScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("lab_flow") {
+            val viewModel: LabFlowViewModel = viewModel()
+            LabFlowScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("cipher_lab") {
+            val viewModel: CipherLabViewModel = viewModel()
+            CipherLabScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("lab-timeline-scheduler") {
+            val viewModel: com.example.ui.wellness.timeline.LabTimelineViewModel = viewModel()
+            com.example.ui.wellness.timeline.LabTimelineScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("lab_timeline_scheduler") {
+            val viewModel: com.example.ui.wellness.timeline.LabTimelineViewModel = viewModel()
+            com.example.ui.wellness.timeline.LabTimelineScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+    }
+}
+
+        // Lab Hunt: The 1 mL Micro-Beaker Non-Intrusive Easter Egg Overlay
+        if (!beakerState.isCollectedToday && currentRoute != null && currentRoute.startsWith(beakerState.activeAnchor.route)) {
+            MicroBeakerOverlay(
+                anchor = beakerState.activeAnchor,
+                onCollect = { beakerManager.collectBeaker() }
+            )
+        }
+
+        // Interactive Discovery & Reward Sequence Modal
+        if (beakerState.showRewardModal) {
+            MicroBeakerRewardDialog(
+                fact = beakerState.currentFact,
+                streak = beakerState.currentStreak,
+                totalCollected = beakerState.totalCollected,
+                onDismiss = { beakerManager.dismissRewardModal() }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlaceholderScreen(title: String, onBack: () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            Text("Coming Soon...", style = MaterialTheme.typography.headlineMedium)
+        }
+    }
+}

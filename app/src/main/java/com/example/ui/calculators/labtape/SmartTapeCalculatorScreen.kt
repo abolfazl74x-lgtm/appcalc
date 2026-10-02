@@ -1,0 +1,1251 @@
+package com.example.ui.calculators.labtape
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
+
+// High-contrast Scientific Dark Theme Colors
+private val BgDark = Color(0xFF121820)
+private val SurfaceDark = Color(0xFF17202B)
+private val CardBgDark = Color(0xFF1E2632)
+private val CardBgActive = Color(0xFF253140)
+private val AccentCyan = Color(0xFF00D2D3)
+private val AccentCyanDim = Color(0x2A00D2D3)
+private val TextPrimary = Color(0xFFF8FAFC)
+private val TextSecondary = Color(0xFFCBD5E1)
+private val TextMuted = Color(0xFF8395A7)
+private val DangerColor = Color(0xFFFF6B6B)
+private val KeyOpBg = Color(0xFF1F2B3B)
+private val KeyFnBg = Color(0xFF192330)
+private val KeyNumBg = Color(0xFF222C3A)
+
+/**
+ * 100% Native Jetpack Compose implementation of the Smart Lab Tape Calculator.
+ * Eliminates all WebView, HTML, JS, and CORS black screen issues.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SmartTapeCalculatorScreen(
+    onBack: () -> Unit,
+    tapeId: String? = null,
+    viewModel: SmartTapeViewModel = viewModel(
+        factory = SmartTapeViewModel.Factory(
+            androidx.compose.ui.platform.LocalContext.current.applicationContext as Application
+        )
+    )
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val savedTapes by viewModel.savedTapes.collectAsStateWithLifecycle()
+    val savedTapesSearchQuery by viewModel.savedTapesSearchQuery.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    // Initialize or load tape according to tapeId
+    LaunchedEffect(tapeId) {
+        if (!tapeId.isNullOrBlank() && tapeId != "new") {
+            viewModel.loadTapeById(tapeId)
+        } else if (tapeId == "new") {
+            viewModel.newSession(notifyUser = false)
+        }
+    }
+
+    // Dialog states
+    var showTitleEditDialog by remember { mutableStateOf(false) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showNewSessionConfirmDialog by remember { mutableStateOf(false) }
+    var stepTitleEditingIndex by remember { mutableStateOf<Int?>(null) }
+
+    // Intercept hardware back button
+    BackHandler {
+        if (uiState.activeStepIndex != null) {
+            viewModel.cancelEditing()
+        } else {
+            onBack()
+        }
+    }
+
+    // Auto-scroll to bottom when new steps are calculated
+    LaunchedEffect(uiState.steps.size) {
+        if (uiState.steps.isNotEmpty()) {
+            listState.animateScrollToItem(uiState.steps.size - 1)
+        }
+    }
+
+    // Show toast / snackbar messages
+    LaunchedEffect(uiState.toastMessage) {
+        uiState.toastMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearToast()
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgDark)
+            .testTag("smart_tape_calculator_screen"),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = "Smart Lab Tape",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = uiState.sessionTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AccentCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("smart_tape_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = TextPrimary
+                        )
+                    }
+                },
+                actions = {
+                    // Save Calculation Tape
+                    IconButton(
+                        onClick = { viewModel.promptSaveTape() },
+                        modifier = Modifier.testTag("smart_tape_save_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Save,
+                            contentDescription = "Save Calculations",
+                            tint = AccentCyan
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showTitleEditDialog = true },
+                        modifier = Modifier.testTag("smart_tape_edit_title_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Title",
+                            tint = TextSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = { showNewSessionConfirmDialog = true },
+                        modifier = Modifier.testTag("smart_tape_new_session_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "New Session",
+                            tint = TextSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.openExportDialog() },
+                        modifier = Modifier.testTag("smart_tape_export_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Export Tape",
+                            tint = TextSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = { showClearConfirmDialog = true },
+                        modifier = Modifier.testTag("smart_tape_clear_all_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Clear All",
+                            tint = DangerColor
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = SurfaceDark
+                )
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(BgDark)
+        ) {
+            // Receipt Tape (Scrollable list of calculation steps)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (uiState.steps.isEmpty()) {
+                    EmptyTapePlaceholder(
+                        onStartSample = { viewModel.newSession() }
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        itemsIndexed(
+                            items = uiState.steps,
+                            key = { _, step -> step.id }
+                        ) { index, step ->
+                            val isSelected = uiState.activeStepIndex == index
+                            TapeStepCard(
+                                step = step,
+                                isSelected = isSelected,
+                                onCardClick = { viewModel.selectStepForEditing(index) },
+                                onVariableBadgeClick = { viewModel.appendToken(step.variableName) },
+                                onDeleteClick = { viewModel.deleteStep(index) },
+                                onUnitClick = { viewModel.openUnitPicker() },
+                                onEditTitleClick = { stepTitleEditingIndex = index }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom Docked Panel: Active Formula Bar & Scientific Keypad
+            BottomDockedKeypadPanel(
+                uiState = uiState,
+                onTokenClick = { viewModel.appendToken(it) },
+                onBackspaceClick = { viewModel.backspace() },
+                onClearClick = { viewModel.clearInput() },
+                onNegateClick = { viewModel.toggleNegate() },
+                onCalculateClick = { viewModel.calculate() },
+                onToggleKeypad = { viewModel.toggleKeypad() },
+                onUnitPickerClick = { viewModel.openUnitPicker() },
+                onConstantsPickerClick = { viewModel.openConstantsPicker() },
+                onAnsClick = {
+                    val prevVar = if (uiState.steps.isNotEmpty()) {
+                        "R${uiState.steps.size}"
+                    } else "R1"
+                    viewModel.appendToken(prevVar)
+                },
+                onCancelEdit = { viewModel.cancelEditing() }
+            )
+        }
+    }
+
+    // =========================================================================
+    // Dialogs
+    // =========================================================================
+
+    // Unit Picker Dialog
+    if (uiState.showUnitPicker) {
+        UnitPickerDialog(
+            currentUnit = uiState.activeUnit,
+            onUnitSelected = { unit -> viewModel.setActiveUnit(unit) },
+            onDismiss = { viewModel.closeUnitPicker() }
+        )
+    }
+
+    // Constants Picker Dialog
+    if (uiState.showConstantsPicker) {
+        ConstantsPickerDialog(
+            onConstantSelected = { constKey -> viewModel.insertConstant(constKey) },
+            onDismiss = { viewModel.closeConstantsPicker() }
+        )
+    }
+
+    // Export Dialog
+    if (uiState.showExportDialog) {
+        ExportTapeDialog(
+            sessionTitle = uiState.sessionTitle,
+            steps = uiState.steps,
+            onDismiss = { viewModel.closeExportDialog() },
+            onCopy = { text ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = ClipData.newPlainText("Lab Tape Report", text)
+                clipboard.setPrimaryClip(clip)
+            }
+        )
+    }
+
+    // 1. Save Calculation Tape Prompt Dialog
+    if (uiState.showSaveTapeDialog) {
+        var tapeTitleInput by remember(uiState.sessionTitle) { mutableStateOf(uiState.sessionTitle) }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissSavePrompt() },
+            title = { Text("Save Calculation Tape", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        text = "Enter a title for this calculation session to save it to your lab archive:",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = tapeTitleInput,
+                        onValueChange = { tapeTitleInput = it },
+                        singleLine = true,
+                        label = { Text("Calculation Session Title") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = AccentCyan,
+                            unfocusedBorderColor = TextSecondary.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("save_tape_title_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveCurrentTape(tapeTitleInput)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan),
+                    modifier = Modifier.testTag("save_tape_confirm_button")
+                ) {
+                    Text("Save to Archive", color = BgDark, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissSavePrompt() }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            containerColor = SurfaceDark
+        )
+    }
+
+    // Edit Session Title Dialog
+    if (showTitleEditDialog) {
+        var tempTitle by remember { mutableStateOf(uiState.sessionTitle) }
+        AlertDialog(
+            onDismissRequest = { showTitleEditDialog = false },
+            title = { Text("Experiment Title", color = TextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = tempTitle,
+                    onValueChange = { tempTitle = it },
+                    singleLine = true,
+                    label = { Text("Experiment title or note") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedBorderColor = AccentCyan
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setSessionTitle(tempTitle)
+                        showTitleEditDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan)
+                ) {
+                    Text("Save", color = BgDark, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTitleEditDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            containerColor = SurfaceDark
+        )
+    }
+
+    // Edit Step Title Dialog
+    stepTitleEditingIndex?.let { editIdx ->
+        val step = uiState.steps.getOrNull(editIdx)
+        if (step != null) {
+            var stepTitleText by remember { mutableStateOf(step.title) }
+            AlertDialog(
+                onDismissRequest = { stepTitleEditingIndex = null },
+                title = { Text("Title for Step ${step.variableName}", color = TextPrimary) },
+                text = {
+                    OutlinedTextField(
+                        value = stepTitleText,
+                        onValueChange = { stepTitleText = it },
+                        singleLine = true,
+                        label = { Text("Step description (e.g. Molar Mass)") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            focusedBorderColor = AccentCyan
+                        )
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.updateStepTitle(editIdx, stepTitleText)
+                            stepTitleEditingIndex = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan)
+                    ) {
+                        Text("Apply", color = BgDark, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { stepTitleEditingIndex = null }) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                },
+                containerColor = SurfaceDark
+            )
+        }
+    }
+
+    // Confirm Clear All Dialog
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = { Text("Clear Calculation Tape", color = TextPrimary) },
+            text = { Text("All current calculation steps will be cleared. Are you sure?", color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearAll()
+                        showClearConfirmDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerColor)
+                ) {
+                    Text("Clear All", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            containerColor = SurfaceDark
+        )
+    }
+
+    // Confirm New Session Dialog
+    if (showNewSessionConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewSessionConfirmDialog = false },
+            title = { Text("New Laboratory Session", color = TextPrimary) },
+            text = { Text("Start a fresh calculation session?", color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.newSession()
+                        showNewSessionConfirmDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan)
+                ) {
+                    Text("Start New Session", color = BgDark, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewSessionConfirmDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            containerColor = SurfaceDark
+        )
+    }
+}
+
+/**
+ * Individual Calculation Step Card in the Tape.
+ */
+@Composable
+private fun TapeStepCard(
+    step: TapeStep,
+    isSelected: Boolean,
+    onCardClick: () -> Unit,
+    onVariableBadgeClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    onUnitClick: () -> Unit,
+    onEditTitleClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .border(
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) AccentCyan else Color(0x22FFFFFF),
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable { onCardClick() },
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) CardBgActive else CardBgDark
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+        ) {
+            // Header Row: Variable badge, Title, Unit badge, Delete
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Variable badge (Click to insert token)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(AccentCyan)
+                        .clickable { onVariableBadgeClick() }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = step.variableName,
+                        fontWeight = FontWeight.Bold,
+                        color = BgDark,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Step Title
+                Text(
+                    text = if (step.title.isNotEmpty()) step.title else "Step ${step.variableName}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (step.title.isNotEmpty()) TextPrimary else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onEditTitleClick() }
+                )
+
+                // Unit Chip
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0x1A00D2D3))
+                        .clickable { onUnitClick() }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = if (step.unit != "none") step.unit else "No unit",
+                        color = AccentCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Delete button
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Delete Step",
+                        tint = TextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Expression line
+            Text(
+                text = step.expression,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    color = TextSecondary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Result line
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Text(
+                    text = "=",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Light,
+                    modifier = Modifier.padding(end = 6.dp)
+                )
+
+                if (step.isValid) {
+                    Text(
+                        text = step.resultFormatted,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    )
+                    if (step.unit != "none") {
+                        Text(
+                            text = " ${step.unit}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AccentCyan,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = step.errorMessage ?: "Calculation Error",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DangerColor,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Bottom Docked Input Bar and Scientific Keypad.
+ */
+@Composable
+private fun BottomDockedKeypadPanel(
+    uiState: SmartTapeUiState,
+    onTokenClick: (String) -> Unit,
+    onBackspaceClick: () -> Unit,
+    onClearClick: () -> Unit,
+    onNegateClick: () -> Unit,
+    onCalculateClick: () -> Unit,
+    onToggleKeypad: () -> Unit,
+    onUnitPickerClick: () -> Unit,
+    onConstantsPickerClick: () -> Unit,
+    onAnsClick: () -> Unit,
+    onCancelEdit: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = SurfaceDark,
+        tonalElevation = 8.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = Color(0x1FFFFFFF), thickness = 1.dp)
+
+            // Active Formula Display & Live Preview Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Target Badge
+                val isEditing = uiState.activeStepIndex != null
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isEditing) Color(0xFFFECA57) else AccentCyan)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isEditing) "Edit R${uiState.activeStepIndex!! + 1}" else "R${uiState.steps.size + 1}",
+                        color = BgDark,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Formula input display
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState(Int.MAX_VALUE))
+                ) {
+                    Text(
+                        text = if (uiState.currentInput.isNotEmpty()) uiState.currentInput else "Enter formula...",
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            color = if (uiState.currentInput.isNotEmpty()) TextPrimary else TextMuted
+                        )
+                    )
+                }
+
+                // Live Preview Badge
+                if (uiState.livePreview.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0x2200D2D3))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "= ${uiState.livePreview}",
+                            color = AccentCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                if (isEditing) {
+                    IconButton(onClick = onCancelEdit, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Cancel Edit", tint = TextMuted)
+                    }
+                }
+
+                // Toggle keypad button
+                IconButton(onClick = onToggleKeypad, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = if (uiState.isKeypadExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        contentDescription = "Toggle Keypad",
+                        tint = TextSecondary
+                    )
+                }
+            }
+
+            // Scientific Keypad
+            AnimatedVisibility(
+                visible = uiState.isKeypadExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Row 1: Function Controls (Unit, Const, C, ⌫)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        KeypadButton(
+                            text = "Unit",
+                            subText = uiState.activeUnit.take(4),
+                            bg = KeyFnBg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onUnitPickerClick
+                        )
+                        KeypadButton(
+                            text = "Const",
+                            subText = "Values",
+                            bg = KeyFnBg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onConstantsPickerClick
+                        )
+                        KeypadButton(
+                            text = "C",
+                            subText = "Clear",
+                            bg = Color(0xFF3B252C),
+                            textColor = DangerColor,
+                            modifier = Modifier.weight(1f),
+                            onClick = onClearClick
+                        )
+                        KeypadButton(
+                            text = "⌫",
+                            bg = KeyOpBg,
+                            textColor = AccentCyan,
+                            modifier = Modifier.weight(1f),
+                            onClick = onBackspaceClick
+                        )
+                    }
+
+                    // Row 2: Parentheses, Power, Sqrt, Division
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        KeypadButton(text = "(", bg = KeyOpBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("(") })
+                        KeypadButton(text = ")", bg = KeyOpBg, modifier = Modifier.weight(1f), onClick = { onTokenClick(")") })
+                        KeypadButton(text = "^", bg = KeyOpBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("^") })
+                        KeypadButton(text = "√", bg = KeyOpBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("sqrt(") })
+                        KeypadButton(text = "÷", bg = KeyOpBg, textColor = AccentCyan, modifier = Modifier.weight(1f), onClick = { onTokenClick(" / ") })
+                    }
+
+                    // Row 3: 7, 8, 9, Multiply, Log
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        KeypadButton(text = "7", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("7") })
+                        KeypadButton(text = "8", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("8") })
+                        KeypadButton(text = "9", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("9") })
+                        KeypadButton(text = "×", bg = KeyOpBg, textColor = AccentCyan, modifier = Modifier.weight(1f), onClick = { onTokenClick(" * ") })
+                        KeypadButton(text = "log", subText = "log10", bg = KeyFnBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("log(") })
+                    }
+
+                    // Row 4: 4, 5, 6, Subtract, Ln
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        KeypadButton(text = "4", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("4") })
+                        KeypadButton(text = "5", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("5") })
+                        KeypadButton(text = "6", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("6") })
+                        KeypadButton(text = "−", bg = KeyOpBg, textColor = AccentCyan, modifier = Modifier.weight(1f), onClick = { onTokenClick(" - ") })
+                        KeypadButton(text = "ln", subText = "loge", bg = KeyFnBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("ln(") })
+                    }
+
+                    // Row 5: 1, 2, 3, Add, Previous Result (ANS)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        KeypadButton(text = "1", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("1") })
+                        KeypadButton(text = "2", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("2") })
+                        KeypadButton(text = "3", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("3") })
+                        KeypadButton(text = "+", bg = KeyOpBg, textColor = AccentCyan, modifier = Modifier.weight(1f), onClick = { onTokenClick(" + ") })
+                        KeypadButton(text = "ANS", subText = "R_prev", bg = KeyFnBg, textColor = AccentCyan, modifier = Modifier.weight(1f), onClick = onAnsClick)
+                    }
+
+                    // Row 6: 0, Dot, Negate, Equal (Calculate)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        KeypadButton(text = "0", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick("0") })
+                        KeypadButton(text = ".", bg = KeyNumBg, modifier = Modifier.weight(1f), onClick = { onTokenClick(".") })
+                        KeypadButton(text = "±", bg = KeyOpBg, modifier = Modifier.weight(1f), onClick = onNegateClick)
+                        KeypadButton(
+                            text = "= Calculate",
+                            bg = AccentCyan,
+                            textColor = BgDark,
+                            isPrimary = true,
+                            modifier = Modifier.weight(2f),
+                            onClick = onCalculateClick
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Reusable Keypad Button with standard 48dp minimum touch target.
+ */
+@Composable
+private fun KeypadButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    subText: String? = null,
+    bg: Color = KeyNumBg,
+    textColor: Color = TextPrimary,
+    isPrimary: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = text,
+                fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Medium,
+                fontSize = if (isPrimary) 15.sp else 16.sp,
+                color = textColor
+            )
+            if (subText != null) {
+                Text(
+                    text = subText,
+                    fontSize = 9.sp,
+                    color = if (isPrimary) BgDark.copy(alpha = 0.7f) else TextMuted
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Placeholder when no calculations are present.
+ */
+@Composable
+private fun EmptyTapePlaceholder(
+    onStartSample: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(AccentCyanDim),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Science,
+                contentDescription = null,
+                tint = AccentCyan,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+            text = "The calculation tape is empty",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = "Use the keypad below to write formulas and steps. Sequential results are accessible via R1, R2... in subsequent steps.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextMuted,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Button(
+            onClick = onStartSample,
+            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan)
+        ) {
+            Text("Load Stoichiometry Template", color = BgDark, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/**
+ * Unit Selection Dialog.
+ */
+@Composable
+private fun UnitPickerDialog(
+    currentUnit: String,
+    onUnitSelected: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Select Laboratory Unit",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(360.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SmartTapeViewModel.UNIT_CATEGORIES.forEach { (catName, units) ->
+                    item {
+                        Text(
+                            text = catName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = AccentCyan,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            units.forEach { unit ->
+                                val isSelected = currentUnit == unit
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelected) AccentCyan else Color(0x1FFFFFFF))
+                                        .clickable { onUnitSelected(unit) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = unit,
+                                        color = if (isSelected) BgDark else TextPrimary,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = AccentCyan)
+            }
+        },
+        containerColor = SurfaceDark
+    )
+}
+
+/**
+ * Constants Picker Dialog.
+ */
+@Composable
+private fun ConstantsPickerDialog(
+    onConstantSelected: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val constantsList = listOf(
+        Triple("NA", "Avogadro's Number", "6.022 × 10²³ mol⁻¹"),
+        Triple("R_gas", "Gas Constant (L·atm)", "0.082057 L·atm/(mol·K)"),
+        Triple("R_si", "Gas Constant (SI)", "8.31446 J/(mol·K)"),
+        Triple("F_const", "Faraday Constant", "96485.33 C/mol"),
+        Triple("h_const", "Planck Constant", "6.626 × 10⁻³⁴ J·s"),
+        Triple("c_light", "Speed of Light", "2.998 × 10⁸ m/s"),
+        Triple("pi", "Pi (π)", "3.14159265..."),
+        Triple("e", "Euler's Number (e)", "2.71828182...")
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Scientific Constants",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(360.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(constantsList.size) { idx ->
+                    val (key, name, value) = constantsList[idx]
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onConstantSelected(key) },
+                        colors = CardDefaults.cardColors(containerColor = CardBgDark)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(text = key, fontWeight = FontWeight.Bold, color = AccentCyan)
+                                Text(text = name, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                            Text(text = value, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = AccentCyan)
+            }
+        },
+        containerColor = SurfaceDark
+    )
+}
+
+/**
+ * Export Tape Report Dialog.
+ */
+@Composable
+private fun ExportTapeDialog(
+    sessionTitle: String,
+    steps: List<TapeStep>,
+    onDismiss: () -> Unit,
+    onCopy: (String) -> Unit
+) {
+    val reportText = remember(sessionTitle, steps) {
+        buildString {
+            appendLine("# Lab Calculation Tape Report: $sessionTitle")
+            appendLine("--------------------------------------------")
+            steps.forEachIndexed { idx, s ->
+                appendLine("Step ${s.variableName}: ${s.title.ifEmpty { "Step " + (idx + 1) }}")
+                appendLine("Formula: ${s.expression}")
+                appendLine("Result: ${s.resultFormatted} ${if (s.unit != "none") s.unit else ""}")
+                appendLine()
+            }
+            appendLine("Generated: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())}")
+        }
+    }
+
+    var copied by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("Export Calculation Tape", color = TextPrimary, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = reportText,
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedBorderColor = AccentCyan
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onCopy(reportText)
+                    copied = true
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    tint = BgDark,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (copied) "Copied! ✓" else "Copy to Clipboard",
+                    color = BgDark,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = TextSecondary)
+            }
+        },
+        containerColor = SurfaceDark
+    )
+}

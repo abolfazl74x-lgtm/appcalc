@@ -1,0 +1,6 @@
+{
+  "name": "Lab Calculator",
+  "description": "App for chemists to perform routine laboratory calculations quickly and puzzle out synthesis lab flows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
