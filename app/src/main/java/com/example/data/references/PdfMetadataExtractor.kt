@@ -16,6 +16,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
@@ -30,7 +31,14 @@ data class ExtractedReferenceMetadata(
     val doi: String,
     val pages: List<ExtractedPdfPage>,
     val pageCount: Int,
-    val isCrossRefMatch: Boolean
+    val isCrossRefMatch: Boolean,
+    val fileSize: String = "",
+    val abstractText: String = "",
+    val keywords: String = "",
+    val volume: String = "",
+    val issue: String = "",
+    val pagesRange: String = "",
+    val publisher: String = ""
 )
 
 /**
@@ -100,8 +108,15 @@ class PdfMetadataExtractor(private val context: Context) {
                         crossRefMetadata = fetchCrossRefMetadata(detectedDoi)
                     }
 
+                    val fileSizeBytes = tempFile.length()
+                    val fileSizeFormatted = formatFileSize(fileSizeBytes)
+
                     if (crossRefMetadata != null && crossRefMetadata.title.isNotBlank()) {
                         Log.i(TAG, "Successfully enriched from CrossRef: ${crossRefMetadata.title}")
+                        val abstractText = crossRefMetadata.abstractText.ifBlank { extractAbstractFromText(pages1And2Text) }
+                        val keywords = crossRefMetadata.keywords.ifBlank { extractKeywordsFromText(pages1And2Text) }
+                        val publisher = crossRefMetadata.publisher.ifBlank { inferPublisherFromText(pages1And2Text) }
+
                         ExtractedReferenceMetadata(
                             title = crossRefMetadata.title,
                             authors = crossRefMetadata.authors.ifBlank { "Unknown Author" },
@@ -110,7 +125,14 @@ class PdfMetadataExtractor(private val context: Context) {
                             doi = detectedDoi,
                             pages = extractedPages,
                             pageCount = totalPages,
-                            isCrossRefMatch = true
+                            isCrossRefMatch = true,
+                            fileSize = fileSizeFormatted,
+                            abstractText = abstractText,
+                            keywords = keywords,
+                            volume = crossRefMetadata.volume,
+                            issue = crossRefMetadata.issue,
+                            pagesRange = crossRefMetadata.pagesRange,
+                            publisher = publisher
                         )
                     } else {
                         // Step 5: Fallback Heuristic when DOI is absent or CrossRef lookup fails
@@ -124,13 +146,20 @@ class PdfMetadataExtractor(private val context: Context) {
 
                         ExtractedReferenceMetadata(
                             title = fallbackMetadata.title,
-                            authors = fallbackMetadata.authors,
+                            authors = CrossrefMetadataHelper.cleanAuthorAffiliations(fallbackMetadata.authors),
                             journal = fallbackMetadata.journal,
                             year = fallbackMetadata.year,
                             doi = detectedDoi,
                             pages = extractedPages,
                             pageCount = totalPages,
-                            isCrossRefMatch = false
+                            isCrossRefMatch = false,
+                            fileSize = fileSizeFormatted,
+                            abstractText = fallbackMetadata.abstractText,
+                            keywords = fallbackMetadata.keywords,
+                            volume = fallbackMetadata.volume,
+                            issue = fallbackMetadata.issue,
+                            pagesRange = fallbackMetadata.pagesRange,
+                            publisher = fallbackMetadata.publisher
                         )
                     }
                 }
@@ -160,7 +189,7 @@ class PdfMetadataExtractor(private val context: Context) {
     }
 
     /**
-     * Extracts text page-by-page and sanitizes null characters for SQLite FTS.
+     * Extracts text page-by-page and sanitizes ligatures/line-breaks for SQLite FTS.
      */
     private fun extractAllPages(document: PDDocument, totalPages: Int): List<ExtractedPdfPage> {
         val stripper = PDFTextStripper().apply { sortByPosition = true }
@@ -171,7 +200,7 @@ class PdfMetadataExtractor(private val context: Context) {
                 stripper.startPage = page
                 stripper.endPage = page
                 val text = stripper.getText(document).orEmpty()
-                val cleanText = text.replace("\u0000", " ").trim()
+                val cleanText = cleanTextForIndexing(text)
                 if (cleanText.isNotBlank()) {
                     pagesList.add(ExtractedPdfPage(pageNumber = page, text = cleanText))
                 }
@@ -183,105 +212,60 @@ class PdfMetadataExtractor(private val context: Context) {
     }
 
     /**
-     * Requirement 2: Exact DOI Regex detection on text of Pages 1-2.
-     * Evaluates: /\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/i
+     * Cleans and normalizes extracted PDF text for optimal SQLite FTS4 indexing:
+     * - Normalizes Unicode ligatures (fi, fl, ffi, ffl, ft, st)
+     * - Rejoins words broken by hyphenated line breaks (e.g. "poly-\nmer" -> "polymer")
+     * - Strips null bytes and non-printable control characters
+     * - Collapses multi-spaces while preserving searchable tokens
+     */
+    fun cleanTextForIndexing(text: String): String {
+        if (text.isBlank()) return ""
+        return text
+            // 1. Normalize unicode ligatures
+            .replace("\uFB00", "ff")
+            .replace("\uFB01", "fi")
+            .replace("\uFB02", "fl")
+            .replace("\uFB03", "ffi")
+            .replace("\uFB04", "ffl")
+            .replace("\uFB05", "ft")
+            .replace("\uFB06", "st")
+            // 2. Un-hyphenate broken words across linebreaks
+            .replace("(?m)(\\b[a-zA-Z]{2,})-\\s*[\\r\\n]+\\s*([a-zA-Z]{2,}\\b)".toRegex(), "$1$2")
+            // 3. Remove null bytes and non-printable control characters
+            .replace("[\u0000\u200B\uFEFF]".toRegex(), " ")
+            .replace("[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F]".toRegex(), " ")
+            // 4. Normalize multiple whitespace and linebreaks into clean single spaces
+            .replace("\\s+".toRegex(), " ")
+            .trim()
+    }
+
+    /**
+     * Requirement 2: Strict DOI Regex matching on text of Pages 1-2.
+     * Evaluates: \b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)\b (case-insensitive)
      */
     fun detectDoi(text: String): String {
-        if (text.isBlank()) return ""
-        val pattern = Pattern.compile("\\b(10\\.\\d{4,9}/[-._;()/:A-Za-z0-9]+)\\b", Pattern.CASE_INSENSITIVE)
-        val matcher = pattern.matcher(text)
-        if (matcher.find()) {
-            val raw = matcher.group(1).orEmpty()
-            // Clean common trailing punctuation from bibliography or line endings
-            return raw.trimEnd('.', ',', ';', ')', '}', ']')
-        }
-        return ""
+        return CrossrefMetadataHelper.findDoiInText(text) ?: ""
     }
 
     /**
      * Requirement 3: CrossRef REST API Integration.
      * Fetches metadata from https://api.crossref.org/works/{doi} and parses JSON.
      */
-    private suspend fun fetchCrossRefMetadata(doi: String): CrossRefResult? = withContext(Dispatchers.IO) {
-        try {
-            val encodedDoi = URLEncoder.encode(doi, "UTF-8")
-            val url = "https://api.crossref.org/works/$encodedDoi"
-
-            val request = Request.Builder()
-                .url(url)
-                // Polite pool header per CrossRef API guidelines
-                .header("User-Agent", "ScientificReferenceCenter/1.0 (mailto:lab-research@example.com)")
-                .header("Accept", "application/json")
-                .get()
-                .build()
-
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                Log.w(TAG, "CrossRef HTTP ${response.code} for DOI: $doi")
-                return@withContext null
-            }
-
-            val body = response.body?.string() ?: return@withContext null
-            val root = JSONObject(body)
-            val message = root.optJSONObject("message") ?: return@withContext null
-
-            // 1. Extract Title
-            val titleArray = message.optJSONArray("title")
-            val title = if (titleArray != null && titleArray.length() > 0) {
-                cleanMetadata(titleArray.optString(0))
-            } else ""
-
-            // 2. Extract Authors into a single formatted string
-            val authorsList = mutableListOf<String>()
-            val authorArray = message.optJSONArray("author")
-            if (authorArray != null) {
-                for (i in 0 until authorArray.length()) {
-                    val aObj = authorArray.optJSONObject(i) ?: continue
-                    val given = aObj.optString("given", "").trim()
-                    val family = aObj.optString("family", "").trim()
-                    val name = when {
-                        given.isNotBlank() && family.isNotBlank() -> "$given $family"
-                        family.isNotBlank() -> family
-                        given.isNotBlank() -> given
-                        else -> aObj.optString("name", "").trim()
-                    }
-                    if (name.isNotBlank()) {
-                        authorsList.add(name)
-                    }
-                }
-            }
-            val formattedAuthors = authorsList.joinToString(", ")
-
-            // 3. Extract Journal / Container Title
-            val containerArray = message.optJSONArray("container-title")
-            val journal = if (containerArray != null && containerArray.length() > 0) {
-                cleanMetadata(containerArray.optString(0))
-            } else ""
-
-            // 4. Extract Publication Year
-            var year = ""
-            val publishedPrint = message.optJSONObject("published-print")
-            val publishedOnline = message.optJSONObject("published-online")
-            val issued = message.optJSONObject("issued")
-
-            val targetDateObj = publishedPrint ?: publishedOnline ?: issued
-            val dateParts = targetDateObj?.optJSONArray("date-parts")
-            if (dateParts != null && dateParts.length() > 0) {
-                val firstDatePart = dateParts.optJSONArray(0)
-                if (firstDatePart != null && firstDatePart.length() > 0) {
-                    year = firstDatePart.optInt(0).toString()
-                }
-            }
-
+    private suspend fun fetchCrossRefMetadata(doi: String): CrossRefResult? {
+        val result = CrossrefMetadataHelper.fetchMetadataByDoi(doi)
+        return result.getOrNull()?.let { meta ->
             CrossRefResult(
-                title = title,
-                authors = formattedAuthors,
-                journal = journal,
-                year = year
+                title = meta.title,
+                authors = meta.authors,
+                journal = meta.journal,
+                year = meta.year,
+                publisher = meta.publisher,
+                abstractText = meta.abstractText,
+                keywords = meta.keywords,
+                volume = meta.volume,
+                issue = meta.issue,
+                pagesRange = meta.pagesRange
             )
-        } catch (e: Throwable) {
-            Log.w(TAG, "Error fetching from CrossRef for DOI $doi: ${e.message}")
-            null
         }
     }
 
@@ -321,62 +305,126 @@ class PdfMetadataExtractor(private val context: Context) {
         }
 
         // Title Selection Hierarchy:
-        // 1. Font-size heuristic title (if length is plausible for an article title)
+        // 1. Font-size heuristic title (if length is plausible for an article title and not a header)
         // 2. Embedded PDF Document Information title (if not generic/empty)
-        // 3. First non-metadata line from page 1
+        // 3. First non-metadata line from page 1 matching academic title criteria
         // 4. File name
         val title = when {
-            fontSizeTitle.isNotBlank() && fontSizeTitle.length in 10..250 -> fontSizeTitle
-            !docInfoTitle.isNullOrBlank() && !docInfoTitle.equals("untitled", ignoreCase = true) -> cleanMetadata(docInfoTitle)
+            fontSizeTitle.isNotBlank() && fontSizeTitle.length in 15..250 && !isInvalidTitleLine(fontSizeTitle) -> fontSizeTitle
+            !docInfoTitle.isNullOrBlank() && !docInfoTitle.equals("untitled", ignoreCase = true) && !isInvalidTitleLine(docInfoTitle) -> cleanMetadata(docInfoTitle)
             else -> inferTitleFromText(page1Text, fallbackFileName)
         }
 
         val authors = if (!docInfoAuthor.isNullOrBlank()) {
-            cleanMetadata(docInfoAuthor)
+            CrossrefMetadataHelper.cleanAuthorAffiliations(docInfoAuthor)
         } else {
             inferAuthorsFromText(page1Text)
         }
 
         val year = extractYearFromText(page1Text)
         val journal = inferJournalFromText(page1Text)
+        val publisher = inferPublisherFromText(page1Text)
+        val abstractText = extractAbstractFromText(page1Text)
+        val keywords = extractKeywordsFromText(page1Text)
 
         return FallbackResult(
             title = title,
             authors = authors,
             journal = journal,
-            year = year
+            year = year,
+            publisher = publisher,
+            abstractText = abstractText,
+            keywords = keywords
         )
+    }
+
+    private fun isInvalidTitleLine(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.length < 12) return true
+        val lower = trimmed.lowercase()
+
+        // Strict section header blacklists that prevent titles like "1 Abstracts", "Introduction", etc.
+        val headerPatterns = listOf(
+            "^\\d+[-.\\s]*abstracts?$",
+            "^abstracts?$",
+            "^introduction$",
+            "^contents$",
+            "^table of contents$",
+            "^front matter$",
+            "^back matter$",
+            "^index$",
+            "^keywords?$",
+            "^authors?$",
+            "^review article$",
+            "^research article$",
+            "^original article$",
+            "^full length article$",
+            "^short communication$",
+            "^graphical abstract$",
+            "^editorial$",
+            "^commentary$"
+        )
+
+        for (pattern in headerPatterns) {
+            if (trimmed.matches(Regex(pattern, RegexOption.IGNORE_CASE))) return true
+        }
+
+        if (lower.startsWith("http") || lower.startsWith("doi") ||
+            lower.contains("issn") || lower.contains("isbn") ||
+            lower.contains("all rights reserved") ||
+            lower.contains("sciencedirect") || lower.contains("elsevier") ||
+            lower.contains("springer") || lower.contains("wiley") ||
+            lower.contains("received ") || lower.contains("accepted ") ||
+            lower.contains("published online") || lower.contains("article in press")
+        ) return true
+
+        return false
     }
 
     private fun inferTitleFromText(text: String, fallbackFileName: String): String {
         val lines = text.lineSequence()
             .map { it.trim() }
-            .filter { it.isNotBlank() && it.length in 8..220 }
-            .filter { line ->
-                !line.startsWith("http", ignoreCase = true) &&
-                !line.startsWith("doi:", ignoreCase = true) &&
-                !line.contains("ISSN", ignoreCase = true) &&
-                !line.contains("Vol.", ignoreCase = true)
+            .filter { it.isNotBlank() && !isInvalidTitleLine(it) }
+            .toList()
+
+        for (line in lines.take(6)) {
+            if (line.length in 15..220 && !line.contains("@")) {
+                return cleanMetadata(line)
             }
+        }
         return lines.firstOrNull() ?: fallbackFileName.substringBeforeLast(".")
             .replace("_", " ").replace("-", " ").trim()
     }
 
     private fun inferAuthorsFromText(text: String): String {
         val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() }
-        for (i in 1..minOf(10, lines.lastIndex)) {
+        for (i in 1..minOf(12, lines.lastIndex)) {
             val line = lines[i]
             if (line.contains("Department", ignoreCase = true) ||
                 line.contains("University", ignoreCase = true) ||
+                line.contains("Faculty", ignoreCase = true) ||
+                line.contains("Laboratory", ignoreCase = true) ||
+                line.contains("Institute", ignoreCase = true) ||
                 line.contains("Abstract", ignoreCase = true)
             ) {
                 val candidate = lines.getOrNull(i - 1)
-                if (candidate != null && candidate.length in 4..140 && (candidate.contains(",") || candidate.contains("&"))) {
-                    return candidate
+                if (candidate != null && candidate.length in 4..160 && (candidate.contains(",") || candidate.contains("&") || candidate.contains(" and "))) {
+                    return CrossrefMetadataHelper.cleanAuthorAffiliations(candidate)
                 }
             }
         }
         return "Unknown Author"
+    }
+
+    private fun formatFileSize(bytes: Long): String {
+        if (bytes <= 0) return "0 B"
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1.0) {
+            "%.1f MB".format(Locale.US, mb)
+        } else {
+            val kb = bytes / 1024.0
+            "%.0f KB".format(Locale.US, kb)
+        }
     }
 
     private fun extractYearFromText(text: String): String {
@@ -395,6 +443,54 @@ class PdfMetadataExtractor(private val context: Context) {
             if (sample.contains(j, ignoreCase = true)) return j
         }
         return ""
+    }
+
+    private fun extractAbstractFromText(text: String): String {
+        val pattern = Pattern.compile(
+            "(?i)\\babstract[:.\\s\\n]+(.*?)(?=\\b(?:keywords?|key\\s*words?|index\\s*terms?|1\\.?\\s+introduction|introduction)\\b|\\n\\s*\\n\\s*\\n)",
+            Pattern.DOTALL
+        )
+        val matcher = pattern.matcher(text)
+        if (matcher.find()) {
+            val candidate = matcher.group(1).orEmpty().replace("\\s+".toRegex(), " ").trim()
+            if (candidate.length in 40..3500) {
+                return candidate
+            }
+        }
+        return ""
+    }
+
+    private fun extractKeywordsFromText(text: String): String {
+        val pattern = Pattern.compile(
+            "(?i)\\b(?:keywords?|key\\s*words?|index\\s*terms?)[:.\\s\\n]+(.*?)(?=\\b(?:1\\.?\\s+introduction|introduction|pacs|contents?|doi|received)\\b|\\n\\s*\\n)",
+            Pattern.DOTALL
+        )
+        val matcher = pattern.matcher(text)
+        if (matcher.find()) {
+            val candidate = matcher.group(1).orEmpty().replace("\\s+".toRegex(), " ").trim()
+                .trimEnd('.', ';', ',')
+            if (candidate.length in 5..350) {
+                return candidate
+            }
+        }
+        return ""
+    }
+
+    private fun inferPublisherFromText(text: String): String {
+        val sample = text.take(2000).lowercase()
+        return when {
+            sample.contains("elsevier") || sample.contains("sciencedirect") -> "Elsevier"
+            sample.contains("springer") || sample.contains("nature portfolio") -> "Springer Nature"
+            sample.contains("american chemical society") || sample.contains("acs publications") -> "ACS"
+            sample.contains("wiley") -> "Wiley"
+            sample.contains("ieee") -> "IEEE"
+            sample.contains("royal society of chemistry") || sample.contains("rsc publishing") -> "RSC"
+            sample.contains("mdpi") -> "MDPI"
+            sample.contains("frontiers") -> "Frontiers"
+            sample.contains("plos") -> "PLOS"
+            sample.contains("oxford university press") -> "Oxford University Press"
+            else -> ""
+        }
     }
 
     private fun cleanMetadata(value: String): String {
@@ -424,14 +520,26 @@ class PdfMetadataExtractor(private val context: Context) {
         val title: String,
         val authors: String,
         val journal: String,
-        val year: String
+        val year: String,
+        val publisher: String = "",
+        val abstractText: String = "",
+        val keywords: String = "",
+        val volume: String = "",
+        val issue: String = "",
+        val pagesRange: String = ""
     )
 
     private data class FallbackResult(
         val title: String,
         val authors: String,
         val journal: String,
-        val year: String
+        val year: String,
+        val publisher: String = "",
+        val abstractText: String = "",
+        val keywords: String = "",
+        val volume: String = "",
+        val issue: String = "",
+        val pagesRange: String = ""
     )
 
     companion object {

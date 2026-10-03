@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
  */
 data class IngestionStatus(
     val isExtracting: Boolean = false,
+    val isFetchingMetadata: Boolean = false,
     val extractionMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -31,6 +32,7 @@ data class ReferenceCenterUiState(
     val searchQuery: String = "",
     val selectedFolderId: String? = null,
     val isExtracting: Boolean = false,
+    val isFetchingMetadata: Boolean = false,
     val extractionMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -92,6 +94,7 @@ class ScientificReferenceViewModel @JvmOverloads constructor(
             searchQuery = query,
             selectedFolderId = folder,
             isExtracting = status.isExtracting,
+            isFetchingMetadata = status.isFetchingMetadata,
             extractionMessage = status.extractionMessage,
             errorMessage = status.errorMessage
         )
@@ -117,23 +120,25 @@ class ScientificReferenceViewModel @JvmOverloads constructor(
 
     /**
      * Processes a selected PDF Uri:
-     * 1. Sets extraction status
-     * 2. Extracts metadata (Title, Author, Journal, DOI) and entire PDF full text in background
+     * 1. Sets extraction and Crossref fetching status
+     * 2. Extracts metadata via Mendeley-style Crossref DOI lookup with local fallback
      * 3. Saves to internal storage and indexes into Room FTS
      */
     fun ingestPdf(uri: Uri) {
         viewModelScope.launch {
             _ingestionStatus.value = IngestionStatus(
                 isExtracting = true,
-                extractionMessage = "Extracting metadata and indexing full text..."
+                isFetchingMetadata = true,
+                extractionMessage = "Scanning DOI and fetching from Crossref..."
             )
 
             val result = repository.ingestPdf(uri, _selectedFolderId.value)
             result.onSuccess {
-                _ingestionStatus.value = IngestionStatus(isExtracting = false)
+                _ingestionStatus.value = IngestionStatus(isExtracting = false, isFetchingMetadata = false)
             }.onFailure { error ->
                 _ingestionStatus.value = IngestionStatus(
                     isExtracting = false,
+                    isFetchingMetadata = false,
                     errorMessage = error.message ?: "Failed to extract and index PDF"
                 )
             }

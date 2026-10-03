@@ -38,7 +38,15 @@ class NoteExporter {
                         appendLine(block.textContent)
                     }
                 }
-                BlockType.IMAGE -> appendLine("![Captured Image](${block.mediaUri})")
+                BlockType.IMAGE -> {
+                    val uris = block.getAllImageUris()
+                    uris.forEach { uri ->
+                        appendLine("![Captured Image]($uri)")
+                    }
+                    if (block.textContent.isNotBlank()) {
+                        appendLine("*Caption: ${block.textContent}*")
+                    }
+                }
                 BlockType.AUDIO -> appendLine("🎵 *Audio Recording:* [${block.mediaUri}](${block.mediaUri})")
             }
             appendLine("\n---\n")
@@ -98,7 +106,15 @@ class NoteExporter {
                         appendLine("            <p>${block.textContent.replace("\n", "<br>")}</p>")
                     }
                 }
-                BlockType.IMAGE -> appendLine("            <figure><img src=\"${block.mediaUri}\" alt=\"Lab Image\"/></figure>")
+                BlockType.IMAGE -> {
+                    val uris = block.getAllImageUris()
+                    uris.forEach { uri ->
+                        appendLine("            <figure><img src=\"$uri\" alt=\"Lab Image\"/></figure>")
+                    }
+                    if (block.textContent.isNotBlank()) {
+                        appendLine("            <figcaption><p><em>${block.textContent}</em></p></figcaption>")
+                    }
+                }
                 BlockType.AUDIO -> appendLine("            <audio controls src=\"${block.mediaUri}\"></audio>")
             }
 

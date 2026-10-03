@@ -1,13 +1,17 @@
 package com.example.ui.references
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,15 +33,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.net.URLEncoder
 
 /**
@@ -61,8 +66,8 @@ data class SearchOperator(
     val id: String,
     val label: String,
     val operatorSyntax: String,
-    val icon: ImageVector,
-    val description: String
+    val icon: ImageVector = Icons.Default.Search,
+    val description: String = ""
 )
 
 /**
@@ -74,172 +79,126 @@ enum class SearchRoutingMode {
 }
 
 /**
- * Standalone Online Publisher Search Screen for academic literature retrieval.
- * Constructs advanced targeted Boolean queries and dispatches directly to the device browser.
+ * Registry of standard academic publishers.
+ */
+object DefaultPublishers {
+    val scienceDirect = AcademicPublisher(
+        id = "sciencedirect",
+        name = "ScienceDirect (Elsevier)",
+        shortName = "ScienceDirect",
+        domain = "www.sciencedirect.com",
+        internalSearchUrl = "https://www.sciencedirect.com/search?qs=",
+        brandColor = Color(0xFFFF6D00),
+        category = "Multidisciplinary"
+    )
+    val springer = AcademicPublisher(
+        id = "springer",
+        name = "Springer / Nature Link",
+        shortName = "Springer",
+        domain = "link.springer.com",
+        internalSearchUrl = "https://link.springer.com/search?query=",
+        brandColor = Color(0xFF005691),
+        category = "Multidisciplinary"
+    )
+    val wiley = AcademicPublisher(
+        id = "wiley",
+        name = "Wiley Online Library",
+        shortName = "Wiley",
+        domain = "onlinelibrary.wiley.com",
+        internalSearchUrl = "https://onlinelibrary.wiley.com/action/doSearch?AllField=",
+        brandColor = Color(0xFF003865),
+        category = "Multidisciplinary"
+    )
+    val acs = AcademicPublisher(
+        id = "acs",
+        name = "ACS Publications (American Chemical Society)",
+        shortName = "ACS",
+        domain = "pubs.acs.org",
+        internalSearchUrl = "https://pubs.acs.org/action/doSearch?AllField=",
+        brandColor = Color(0xFF0072CE),
+        category = "Chemistry & Materials"
+    )
+    val ieee = AcademicPublisher(
+        id = "ieee",
+        name = "IEEE Xplore Digital Library",
+        shortName = "IEEE Xplore",
+        domain = "ieeexplore.ieee.org",
+        internalSearchUrl = "https://ieeexplore.ieee.org/search/searchresult.jsp?newsearch=true&queryText=",
+        brandColor = Color(0xFF006699),
+        category = "Engineering & Physics"
+    )
+    val pubmed = AcademicPublisher(
+        id = "pubmed",
+        name = "PubMed / NCBI (NLM)",
+        shortName = "PubMed",
+        domain = "pubmed.ncbi.nlm.nih.gov",
+        internalSearchUrl = "https://pubmed.ncbi.nlm.nih.gov/?term=",
+        brandColor = Color(0xFF20558A),
+        category = "Biomedical & Life Sci"
+    )
+    val nature = AcademicPublisher(
+        id = "nature",
+        name = "Nature Publishing Group",
+        shortName = "Nature",
+        domain = "nature.com",
+        internalSearchUrl = "https://www.nature.com/search?q=",
+        brandColor = Color(0xFFE60000),
+        category = "High Impact"
+    )
+    val scholar = AcademicPublisher(
+        id = "scholar",
+        name = "Google Scholar",
+        shortName = "Google Scholar",
+        domain = "scholar.google.com",
+        internalSearchUrl = "https://scholar.google.com/scholar?q=",
+        brandColor = Color(0xFF4285F4),
+        category = "Broad Index"
+    )
+    val arxiv = AcademicPublisher(
+        id = "arxiv",
+        name = "arXiv Preprints (Cornell)",
+        shortName = "arXiv",
+        domain = "arxiv.org",
+        internalSearchUrl = "https://arxiv.org/search/?searchtype=all&query=",
+        brandColor = Color(0xFFB31B1B),
+        category = "Open Preprints"
+    )
+
+    val all = listOf(scienceDirect, springer, wiley, acs, ieee, pubmed, nature, scholar, arxiv)
+}
+
+/**
+ * Result data class containing display query and final encoded browser URL.
+ */
+data class BuiltSearchUrl(
+    val displayQuery: String,
+    val finalUrl: String
+)
+
+/**
+ * Standalone Online Publisher Search Screen with an integrated Visual Search Query Builder
+ * and real-time Persian Rule-Based Parser.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PublisherSearchScreen(
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    viewModel: PublisherSearchViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val scrollState = rememberScrollState()
 
-    // --- Predefined Publishers & Databases ---
-    val publishers = remember {
-        listOf(
-            AcademicPublisher(
-                id = "sciencedirect",
-                name = "ScienceDirect (Elsevier)",
-                shortName = "ScienceDirect",
-                domain = "sciencedirect.com",
-                internalSearchUrl = "https://www.sciencedirect.com/search?qs=",
-                brandColor = Color(0xFFFF6D00),
-                category = "Multidisciplinary"
-            ),
-            AcademicPublisher(
-                id = "springer",
-                name = "Springer / Nature Link",
-                shortName = "Springer",
-                domain = "link.springer.com",
-                internalSearchUrl = "https://link.springer.com/search?query=",
-                brandColor = Color(0xFF005691),
-                category = "Multidisciplinary"
-            ),
-            AcademicPublisher(
-                id = "wiley",
-                name = "Wiley Online Library",
-                shortName = "Wiley",
-                domain = "onlinelibrary.wiley.com",
-                internalSearchUrl = "https://onlinelibrary.wiley.com/action/doSearch?AllField=",
-                brandColor = Color(0xFF003865),
-                category = "Multidisciplinary"
-            ),
-            AcademicPublisher(
-                id = "acs",
-                name = "ACS Publications (American Chemical Society)",
-                shortName = "ACS",
-                domain = "pubs.acs.org",
-                internalSearchUrl = "https://pubs.acs.org/action/doSearch?AllField=",
-                brandColor = Color(0xFF0072CE),
-                category = "Chemistry & Materials"
-            ),
-            AcademicPublisher(
-                id = "ieee",
-                name = "IEEE Xplore Digital Library",
-                shortName = "IEEE Xplore",
-                domain = "ieeexplore.ieee.org",
-                internalSearchUrl = "https://ieeexplore.ieee.org/search/searchresult.jsp?newsearch=true&queryText=",
-                brandColor = Color(0xFF006699),
-                category = "Engineering & Physics"
-            ),
-            AcademicPublisher(
-                id = "pubmed",
-                name = "PubMed / NCBI (NLM)",
-                shortName = "PubMed",
-                domain = "pubmed.ncbi.nlm.nih.gov",
-                internalSearchUrl = "https://pubmed.ncbi.nlm.nih.gov/?term=",
-                brandColor = Color(0xFF20558A),
-                category = "Biomedical & Life Sci"
-            ),
-            AcademicPublisher(
-                id = "nature",
-                name = "Nature Publishing Group",
-                shortName = "Nature",
-                domain = "nature.com",
-                internalSearchUrl = "https://www.nature.com/search?q=",
-                brandColor = Color(0xFFE60000),
-                category = "High Impact"
-            ),
-            AcademicPublisher(
-                id = "scholar",
-                name = "Google Scholar",
-                shortName = "Google Scholar",
-                domain = "scholar.google.com",
-                internalSearchUrl = "https://scholar.google.com/scholar?q=",
-                brandColor = Color(0xFF4285F4),
-                category = "Broad Index"
-            ),
-            AcademicPublisher(
-                id = "arxiv",
-                name = "arXiv Preprints (Cornell)",
-                shortName = "arXiv",
-                domain = "arxiv.org",
-                internalSearchUrl = "https://arxiv.org/search/?searchtype=all&query=",
-                brandColor = Color(0xFFB31B1B),
-                category = "Open Preprints"
-            )
-        )
-    }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val output by viewModel.searchOutput.collectAsStateWithLifecycle()
 
-    // --- Available Boolean & Filetype Operators ---
-    val availableOperators = remember {
-        listOf(
-            SearchOperator(
-                id = "pdf",
-                label = "PDF Only",
-                operatorSyntax = "filetype:pdf",
-                icon = Icons.Default.PictureAsPdf,
-                description = "Forces direct PDF download and preprints"
-            ),
-            SearchOperator(
-                id = "review",
-                label = "Review Articles",
-                operatorSyntax = "\"review article\" OR review",
-                icon = Icons.Default.RateReview,
-                description = "Targets comprehensive review literature"
-            ),
-            SearchOperator(
-                id = "open_access",
-                label = "Open Access",
-                operatorSyntax = "\"open access\"",
-                icon = Icons.Default.LockOpen,
-                description = "Prioritizes freely accessible full papers"
-            ),
-            SearchOperator(
-                id = "exact_title",
-                label = "In Title",
-                operatorSyntax = "allintitle:",
-                icon = Icons.Default.Title,
-                description = "Keywords must appear in paper headline"
-            ),
-            SearchOperator(
-                id = "recent",
-                label = "Recent (2023–2026)",
-                operatorSyntax = "2023..2026",
-                icon = Icons.Default.CalendarToday,
-                description = "Restricts citations to current research"
-            )
-        )
-    }
-
-    // --- State Management ---
-    var searchQuery by remember { mutableStateOf("Hydrogel synthesis") }
-    var selectedPublisher by remember { mutableStateOf(publishers.first()) }
-    val selectedOperators = remember { mutableStateListOf<String>("pdf") }
-    var searchRoutingMode by remember { mutableStateOf(SearchRoutingMode.GOOGLE_SITE_SEARCH) }
-
-    // Preset quick topics
     val quickTopics = remember {
         listOf(
             "Hydrogel synthesis",
-            "CRISPR Cas9 editing",
             "Perovskite solar efficiency",
+            "CRISPR Cas9 editing",
             "MOF gas adsorption",
             "Graphene oxide reduction",
             "Lithium sulfur battery"
-        )
-    }
-
-    // Dynamic URL Construction Logic
-    val generatedSearchData = remember(searchQuery, selectedPublisher, selectedOperators.toList(), searchRoutingMode) {
-        buildSearchUrl(
-            query = searchQuery.trim(),
-            publisher = selectedPublisher,
-            selectedOperatorIds = selectedOperators,
-            operatorsList = availableOperators,
-            mode = searchRoutingMode
         )
     }
 
@@ -249,13 +208,30 @@ fun PublisherSearchScreen(
             TopAppBar(
                 title = {
                     Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Publisher Search",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "Visual Query Builder",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                         Text(
-                            text = "Publisher Search",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Advanced Academic Literature Gateway",
+                            text = "Advanced Academic Literature Gateway & Dork Builder",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -278,7 +254,6 @@ fun PublisherSearchScreen(
             )
         },
         bottomBar = {
-            // Requirement 5: Action Button (Search Online)
             Surface(
                 tonalElevation = 8.dp,
                 shadowElevation = 8.dp,
@@ -292,7 +267,7 @@ fun PublisherSearchScreen(
                 ) {
                     Button(
                         onClick = {
-                            launchBrowser(context, generatedSearchData.finalUrl)
+                            launchBrowser(context, output.finalUrl)
                         },
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -311,10 +286,10 @@ fun PublisherSearchScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (searchRoutingMode == SearchRoutingMode.GOOGLE_SITE_SEARCH) {
-                                "Search ${selectedPublisher.shortName} via Google"
+                            text = if (state.searchRoutingMode == SearchRoutingMode.GOOGLE_SITE_SEARCH) {
+                                "Search ${state.selectedPublisher.shortName} via Google"
                             } else {
-                                "Search ${selectedPublisher.shortName} Directly"
+                                "Search ${state.selectedPublisher.shortName} Directly"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
@@ -329,352 +304,558 @@ fun PublisherSearchScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // =================================================================
-            // 1. Keyword Input (Top)
+            // STEP 1: Base Query Input
             // =================================================================
-            Column {
-                Text(
-                    text = "Research Keywords",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("e.g., Hydrogel synthesis, photoredox catalyst...") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = MaterialTheme.colorScheme.primary
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("1", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                        }
+                        Text(
+                            text = "Base Query Keywords",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Clear search text"
+                    }
+
+                    OutlinedTextField(
+                        value = state.keywords,
+                        onValueChange = { viewModel.updateKeywords(it) },
+                        placeholder = { Text("e.g. hydrogel, perovskite solar cell, CRISPR...") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        },
+                        trailingIcon = {
+                            if (state.keywords.isNotBlank()) {
+                                IconButton(onClick = { viewModel.updateKeywords("") }) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Clear")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pub_search_query_input")
+                    )
+
+                    // Quick Topic Suggestions
+                    Text("Quick Suggestions:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(quickTopics) { topic ->
+                            SuggestionChip(
+                                onClick = { viewModel.selectQuickTopic(topic) },
+                                label = { Text(topic, fontSize = 11.sp) },
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // STEP 2: Operator Toolbar (Action Chips)
+            // =================================================================
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("2", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                        }
+                        Text(
+                            text = "Operator Toolbar (Visual Query Builder)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+
+                    // Horizontally scrollable row of Action Chips: [ " " Exact ], [ OR ], [ - Exclude ], [ filetype: ]
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        // 1. [ " " Exact ] Chip
+                        item {
+                            FilterChip(
+                                selected = state.isExactMatch,
+                                onClick = { viewModel.toggleExactMatch() },
+                                label = { Text("\" \" Exact", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (state.isExactMatch) Icons.Default.Check else Icons.Default.FormatQuote,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("op_chip_exact")
+                            )
+                        }
+
+                        // 2. [ OR ] Chip
+                        item {
+                            FilterChip(
+                                selected = state.isOrActive,
+                                onClick = { viewModel.toggleOrOperator() },
+                                label = { Text("OR Alternative", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (state.isOrActive) Icons.Default.Check else Icons.Default.AltRoute,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("op_chip_or")
+                            )
+                        }
+
+                        // 3. [ - Exclude ] Chip
+                        item {
+                            FilterChip(
+                                selected = state.isExcludeActive,
+                                onClick = { viewModel.toggleExcludeOperator() },
+                                label = { Text("- Exclude", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (state.isExcludeActive) Icons.Default.Check else Icons.Default.RemoveCircleOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("op_chip_exclude")
+                            )
+                        }
+
+                        // 4. [ filetype: ] Chip
+                        item {
+                            FilterChip(
+                                selected = state.isFileTypeActive,
+                                onClick = { viewModel.toggleFileTypeOperator() },
+                                label = { Text("filetype:${state.fileType}", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (state.isFileTypeActive) Icons.Default.Check else Icons.Default.PictureAsPdf,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("op_chip_filetype")
+                            )
+                        }
+                    }
+
+                    // Expandable inline controls for OR, Exclude, and Filetype
+                    AnimatedVisibility(
+                        visible = state.isOrActive,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("OR Alternative Keyword:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                OutlinedTextField(
+                                    value = state.orTerm,
+                                    onValueChange = { viewModel.updateOrTerm(it) },
+                                    placeholder = { Text("e.g. polymer, nanomaterial") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pub_search_query_input")
-                )
-
-                // Quick Topic Suggestions
-                Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp)
-                ) {
-                    items(quickTopics) { topic ->
-                        SuggestionChip(
-                            onClick = { searchQuery = topic },
-                            label = { Text(topic, fontSize = 12.sp) },
-                            shape = RoundedCornerShape(8.dp)
-                        )
                     }
-                }
-            }
 
-            // =================================================================
-            // 2. Search Operators (Row of FilterChips)
-            // =================================================================
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Advanced Search Operators",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (selectedOperators.isNotEmpty()) {
-                        TextButton(
-                            onClick = { selectedOperators.clear() },
-                            contentPadding = PaddingValues(0.dp)
+                    AnimatedVisibility(
+                        visible = state.isExcludeActive,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Reset", style = MaterialTheme.typography.labelSmall)
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Exclude Word (Removes unwanted results):", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                OutlinedTextField(
+                                    value = state.excludedTerm,
+                                    onValueChange = { viewModel.updateExcludedTerm(it) },
+                                    placeholder = { Text("e.g. review, patent, animal") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = state.isFileTypeActive,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Format:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            listOf("pdf", "doc", "ppt", "csv").forEach { ext ->
+                                val isExtSelected = state.fileType.equals(ext, ignoreCase = true)
+                                FilterChip(
+                                    selected = isExtSelected,
+                                    onClick = { viewModel.setFileType(ext) },
+                                    label = { Text(ext.uppercase(), fontSize = 11.sp) },
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                            }
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(4.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    availableOperators.forEach { op ->
-                        val isSelected = selectedOperators.contains(op.id)
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                if (isSelected) {
-                                    selectedOperators.remove(op.id)
-                                } else {
-                                    selectedOperators.add(op.id)
+            // =================================================================
+            // STEP 3: Publisher Selection (Existing Grid)
+            // =================================================================
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("3", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onTertiaryContainer)
                                 }
-                            },
-                            label = { Text(op.label) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = op.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("pub_op_chip_${op.id}")
-                        )
+                            }
+                            Text(
+                                text = "Publisher & Domain Selection",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+
+                        // Mode Selector (Google vs Native)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (state.searchRoutingMode == SearchRoutingMode.GOOGLE_SITE_SEARCH) "Google Dork" else "Native Site",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = {
+                                    val nextMode = if (state.searchRoutingMode == SearchRoutingMode.GOOGLE_SITE_SEARCH) {
+                                        SearchRoutingMode.INTERNAL_PUBLISHER_SEARCH
+                                    } else {
+                                        SearchRoutingMode.GOOGLE_SITE_SEARCH
+                                    }
+                                    viewModel.setRoutingMode(nextMode)
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Default.SwapHoriz, contentDescription = "Switch Mode", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    // Publisher selection chips grid
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        DefaultPublishers.all.forEach { publisher ->
+                            val isSelected = state.selectedPublisher.id == publisher.id
+                            val animatedBorder by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                label = "border"
+                            )
+                            val animatedBg by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surface,
+                                label = "bg"
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = animatedBg,
+                                border = BorderStroke(if (isSelected) 2.dp else 1.dp, animatedBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { viewModel.selectPublisher(publisher) }
+                                    .testTag("pub_select_${publisher.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = publisher.brandColor.copy(alpha = 0.2f),
+                                        modifier = Modifier.size(20.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = publisher.shortName.take(1),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = publisher.brandColor
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Column {
+                                        Text(
+                                            text = publisher.shortName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = publisher.domain,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             // =================================================================
-            // 3. Search Mode Toggle (Google Site Search vs Internal Search)
+            // STEP 4: Live Query Preview (Existing Box)
             // =================================================================
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        text = "Search Routing Mode",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Mode A: Google Site Search
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { searchRoutingMode = SearchRoutingMode.GOOGLE_SITE_SEARCH }
-                            .padding(vertical = 4.dp)
-                    ) {
-                        RadioButton(
-                            selected = searchRoutingMode == SearchRoutingMode.GOOGLE_SITE_SEARCH,
-                            onClick = { searchRoutingMode = SearchRoutingMode.GOOGLE_SITE_SEARCH }
-                        )
-                        Column(modifier = Modifier.padding(start = 6.dp)) {
-                            Text(
-                                text = "Mode A: Google Site Search (Recommended)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Queries Google with 'site:${selectedPublisher.domain}' + operators (best for uncovering direct PDFs and deep full-text articles)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(vertical = 6.dp)
-                    )
-
-                    // Mode B: Internal Publisher Search
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { searchRoutingMode = SearchRoutingMode.INTERNAL_PUBLISHER_SEARCH }
-                            .padding(vertical = 4.dp)
-                    ) {
-                        RadioButton(
-                            selected = searchRoutingMode == SearchRoutingMode.INTERNAL_PUBLISHER_SEARCH,
-                            onClick = { searchRoutingMode = SearchRoutingMode.INTERNAL_PUBLISHER_SEARCH }
-                        )
-                        Column(modifier = Modifier.padding(start = 6.dp)) {
-                            Text(
-                                text = "Mode B: Native Publisher Search",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Routes directly to ${selectedPublisher.shortName}'s built-in search engine",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // =================================================================
-            // 4. Publisher Selection (Grid / Cards)
-            // =================================================================
-            Column {
-                Text(
-                    text = "Select Publisher / Database",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    publishers.forEach { publisher ->
-                        val isSelected = selectedPublisher.id == publisher.id
-                        val animatedBorder by animateColorAsState(
-                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            label = "border"
-                        )
-                        val animatedBg by animateColorAsState(
-                            targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surface,
-                            label = "bg"
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = animatedBg,
-                            border = BorderStroke(if (isSelected) 2.dp else 1.dp, animatedBorder),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { selectedPublisher = publisher }
-                                .testTag("pub_select_${publisher.id}")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = publisher.brandColor.copy(alpha = 0.2f),
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = publisher.shortName.take(1),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = publisher.brandColor
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = publisher.shortName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = publisher.domain,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // =================================================================
-            // 5. Live Query & URL Preview Box
-            // =================================================================
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Code,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("4", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Generated Search String",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         IconButton(
                             onClick = {
-                                clipboardManager.setText(AnnotatedString(generatedSearchData.finalUrl))
-                                Toast.makeText(context, "URL copied to clipboard", Toast.LENGTH_SHORT).show()
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Search Query", output.fullQueryString))
+                                Toast.makeText(context, "Search string copied to clipboard", Toast.LENGTH_SHORT).show()
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ContentCopy,
-                                contentDescription = "Copy URL",
+                                contentDescription = "Copy Query",
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    // Exact Dork preview
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = generatedSearchData.displayQuery,
+                            text = output.fullQueryString,
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(10.dp)
+                            modifier = Modifier.padding(12.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Target URL: ${generatedSearchData.finalUrl.take(70)}...",
+                        text = "Target URL: ${output.finalUrl.take(75)}...",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            // =================================================================
+            // STEP 5: Dynamic Explanation Box (English Rule-Based Parser)
+            // =================================================================
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.25f)
+                ),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("5", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onTertiary)
+                                }
+                            }
+                            Text(
+                                text = "Query Analysis & Explanation",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val fullExplanation = buildString {
+                                    appendLine("Query Analysis & Explanation:")
+                                    output.bulletRules.forEach { appendLine("• $it") }
+                                    appendLine("\n${output.summaryParagraph}")
+                                }
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Query Explanation", fullExplanation))
+                                Toast.makeText(context, "Explanation copied to clipboard", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copy Explanation",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f))
+
+                    // Rule-based parsed bullet points
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        output.bulletRules.forEach { rule ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .size(6.dp)
+                                ) {}
+                                Text(
+                                    text = rule,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 18.sp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Start
+                                )
+                            }
+                        }
+                    }
+
+                    // English Natural Summary Box
+                    if (output.summaryParagraph.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "In Summary:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                                Text(
+                                    text = output.summaryParagraph,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -684,15 +865,7 @@ fun PublisherSearchScreen(
 }
 
 /**
- * Result data class containing display query and final encoded browser URL.
- */
-data class BuiltSearchUrl(
-    val displayQuery: String,
-    val finalUrl: String
-)
-
-/**
- * Builder logic that constructs targeted search strings and URLs.
+ * Backward-compatible helper method that constructs targeted search strings and URLs.
  */
 fun buildSearchUrl(
     query: String,
@@ -702,28 +875,27 @@ fun buildSearchUrl(
     mode: SearchRoutingMode
 ): BuiltSearchUrl {
     val cleanKeyword = query.ifBlank { "scientific research" }
+    val isExact = selectedOperatorIds.contains("exact_title") || selectedOperatorIds.contains("exact")
 
-    // Collect active syntax snippets
     val operatorSyntaxes = selectedOperatorIds.mapNotNull { opId ->
         operatorsList.find { it.id == opId }?.operatorSyntax
     }
 
     return when (mode) {
         SearchRoutingMode.GOOGLE_SITE_SEARCH -> {
-            // Google site search format:
-            // "Keyword" site:sciencedirect.com filetype:pdf [other operators]
             val queryParts = mutableListOf<String>()
-            if (selectedOperatorIds.contains("exact_title")) {
-                queryParts.add("allintitle:\"$cleanKeyword\"")
-            } else {
+
+            // CRITICAL: Do NOT wrap query in quotes unless explicitly exact
+            if (isExact) {
                 queryParts.add("\"$cleanKeyword\"")
+            } else {
+                queryParts.add(cleanKeyword)
             }
 
             queryParts.add("site:${publisher.domain}")
 
-            // Add other operators (skip exact_title as it's already integrated)
             operatorSyntaxes.forEach { op ->
-                if (!op.startsWith("allintitle:")) {
+                if (!op.startsWith("allintitle:") && !op.startsWith("site:")) {
                     queryParts.add(op)
                 }
             }
@@ -737,25 +909,9 @@ fun buildSearchUrl(
         }
 
         SearchRoutingMode.INTERNAL_PUBLISHER_SEARCH -> {
-            // Direct publisher search format:
-            // Passes keyword and relevant keywords into publisher's search engine
-            val extraTerms = mutableListOf<String>()
-            if (selectedOperatorIds.contains("review")) {
-                extraTerms.add("review")
-            }
-            if (selectedOperatorIds.contains("open_access")) {
-                extraTerms.add("open access")
-            }
-
-            val internalTerm = if (extraTerms.isEmpty()) {
-                cleanKeyword
-            } else {
-                "$cleanKeyword ${extraTerms.joinToString(" ")}"
-            }
-
-            val encodedTerm = URLEncoder.encode(internalTerm, "UTF-8")
+            val encodedTerm = URLEncoder.encode(cleanKeyword, "UTF-8")
             BuiltSearchUrl(
-                displayQuery = "${publisher.shortName} Search: $internalTerm",
+                displayQuery = "${publisher.shortName} Search: $cleanKeyword",
                 finalUrl = "${publisher.internalSearchUrl}$encodedTerm"
             )
         }

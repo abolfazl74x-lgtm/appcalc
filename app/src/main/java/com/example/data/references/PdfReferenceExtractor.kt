@@ -25,7 +25,10 @@ data class ExtractedPdfData(
     val pageCount: Int,
     val fullText: String,
     val fileSizeFormatted: String,
-    val localFilePath: String
+    val localFilePath: String,
+    val abstractText: String = "",
+    val keywords: String = "",
+    val publisher: String = ""
 )
 
 /**
@@ -103,39 +106,73 @@ object PdfReferenceExtractor {
                 val stripper = PDFTextStripper().apply {
                     sortByPosition = true
                 }
-                val fullText = stripper.getText(document).orEmpty()
+                val rawFullText = stripper.getText(document).orEmpty()
+                val fullText = cleanTextForIndexing(rawFullText)
 
-                // Extract or infer Title
+                // Extract pages 1-2 text specifically for DOI scanning
+                val pages1And2Stripper = PDFTextStripper().apply {
+                    sortByPosition = true
+                    startPage = 1
+                    endPage = minOf(2, pageCount)
+                }
+                val pages1And2Text = pages1And2Stripper.getText(document).orEmpty()
+
+                // Strict DOI Regex matching (Pages 1-2 first, then fallback to full text)
+                val detectedDoi = CrossrefMetadataHelper.findDoiInText(pages1And2Text)
+                    ?: CrossrefMetadataHelper.findDoiInText(fullText)
+                    ?: ""
+
+                // Crossref API query
+                var crossrefMetadata: CrossrefMetadata? = null
+                if (detectedDoi.isNotBlank()) {
+                    crossrefMetadata = CrossrefMetadataHelper.fetchMetadataByDoi(detectedDoi).getOrNull()
+                }
+
+                // Extract or infer Title with Crossref priority and local fallback
                 val rawTitle = info?.title?.trim()
-                val title = if (!rawTitle.isNullOrBlank() && !rawTitle.equals("untitled", ignoreCase = true)) {
-                    cleanMetadataString(rawTitle)
-                } else {
-                    inferTitleFromText(fullText, originalFileName)
+                val title = when {
+                    crossrefMetadata != null && crossrefMetadata.title.isNotBlank() -> crossrefMetadata.title
+                    !rawTitle.isNullOrBlank() && !rawTitle.equals("untitled", ignoreCase = true) -> cleanMetadataString(rawTitle)
+                    else -> inferTitleFromText(fullText, originalFileName)
                 }
 
-                // Extract or infer Authors
+                // Extract or infer Authors with Crossref priority and local fallback
                 val rawAuthor = info?.author?.trim()
-                val authors = if (!rawAuthor.isNullOrBlank()) {
-                    cleanMetadataString(rawAuthor)
-                } else {
-                    inferAuthorsFromText(fullText)
+                val authors = when {
+                    crossrefMetadata != null && crossrefMetadata.authors.isNotBlank() -> crossrefMetadata.authors
+                    !rawAuthor.isNullOrBlank() -> cleanMetadataString(rawAuthor)
+                    else -> inferAuthorsFromText(fullText)
                 }
 
-                // Extract DOI and Year using regex heuristics
-                val doi = extractDoi(fullText)
-                val year = extractYear(info?.creationDate?.time?.toString(), fullText)
-                val journal = inferJournal(info?.subject, fullText)
+                // Extract Journal with Crossref priority and local fallback
+                val journal = when {
+                    crossrefMetadata != null && crossrefMetadata.journal.isNotBlank() -> crossrefMetadata.journal
+                    else -> inferJournal(info?.subject, fullText)
+                }
+
+                // Extract Year with Crossref priority and local fallback
+                val year = when {
+                    crossrefMetadata != null && crossrefMetadata.year.isNotBlank() -> crossrefMetadata.year
+                    else -> extractYear(info?.creationDate?.time?.toString(), fullText)
+                }
+
+                val publisher = crossrefMetadata?.publisher.orEmpty()
+                val abstractText = crossrefMetadata?.abstractText.orEmpty()
+                val keywords = crossrefMetadata?.keywords.orEmpty()
 
                 ExtractedPdfData(
                     title = title,
                     authors = authors,
                     journal = journal,
                     year = year,
-                    doi = doi,
+                    doi = detectedDoi,
                     pageCount = pageCount,
                     fullText = fullText,
                     fileSizeFormatted = formattedSize,
-                    localFilePath = localFile.absolutePath
+                    localFilePath = localFile.absolutePath,
+                    abstractText = abstractText,
+                    keywords = keywords,
+                    publisher = publisher
                 )
             }
         }
@@ -222,6 +259,23 @@ object PdfReferenceExtractor {
     private fun cleanMetadataString(s: String): String {
         return s.replace("\n", " ")
             .replace("\r", " ")
+            .replace("\\s+".toRegex(), " ")
+            .trim()
+    }
+
+    private fun cleanTextForIndexing(text: String): String {
+        if (text.isBlank()) return ""
+        return text
+            .replace("\uFB00", "ff")
+            .replace("\uFB01", "fi")
+            .replace("\uFB02", "fl")
+            .replace("\uFB03", "ffi")
+            .replace("\uFB04", "ffl")
+            .replace("\uFB05", "ft")
+            .replace("\uFB06", "st")
+            .replace("(?m)(\\b[a-zA-Z]{2,})-\\s*[\\r\\n]+\\s*([a-zA-Z]{2,}\\b)".toRegex(), "$1$2")
+            .replace("[\u0000\u200B\uFEFF]".toRegex(), " ")
+            .replace("[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F]".toRegex(), " ")
             .replace("\\s+".toRegex(), " ")
             .trim()
     }

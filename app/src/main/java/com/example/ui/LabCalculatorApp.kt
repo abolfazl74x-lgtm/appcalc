@@ -846,6 +846,22 @@ fun LabCalculatorApp() {
             val viewModel: CalibrationViewModel = viewModel()
             CalibrationScreen(
                 viewModel = viewModel,
+                onBack = { navController.navigateUp() },
+                onNavigateToArchive = { navController.navigate("calibration_archive") }
+            )
+        }
+        composable("calibration_archive") { backStackEntry ->
+            val parentEntry = remember(backStackEntry) {
+                navController.getBackStackEntry("calibration_curve")
+            }
+            val viewModel: CalibrationViewModel = viewModel(parentEntry)
+            com.example.ui.calculators.calibration.SavedCalibrationsArchiveScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("lab_calc_sheet") {
+            com.example.ui.calculators.sheet.LabCalcSheetScreen(
                 onBack = { navController.navigateUp() }
             )
         }

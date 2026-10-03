@@ -9,7 +9,7 @@ class NoteBlockConverters {
 
     @TypeConverter
     fun fromNoteBlockList(blocks: List<NoteBlock>?): String {
-        return gson.toJson(blocks)
+        return gson.toJson(blocks ?: emptyList<NoteBlock>())
     }
 
     @TypeConverter
@@ -18,6 +18,6 @@ class NoteBlockConverters {
             return emptyList()
         }
         val listType = object : TypeToken<List<NoteBlock>>() {}.type
-        return gson.fromJson(blocksString, listType)
+        return gson.fromJson(blocksString, listType) ?: emptyList()
     }
 }

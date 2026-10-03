@@ -17,7 +17,14 @@ data class PdfProcessResult(
     val pageCount: Int,
     val originalFileName: String,
     val journal: String = "",
-    val doi: String = ""
+    val doi: String = "",
+    val fileSize: String = "",
+    val abstractText: String = "",
+    val keywords: String = "",
+    val volume: String = "",
+    val issue: String = "",
+    val pagesRange: String = "",
+    val publisher: String = ""
 )
 
 /**
@@ -43,7 +50,14 @@ class PdfProcessor(private val context: Context) {
                 pageCount = meta.pageCount,
                 originalFileName = "paper_${System.currentTimeMillis()}.pdf",
                 journal = meta.journal,
-                doi = meta.doi
+                doi = meta.doi,
+                fileSize = meta.fileSize,
+                abstractText = meta.abstractText,
+                keywords = meta.keywords,
+                volume = meta.volume,
+                issue = meta.issue,
+                pagesRange = meta.pagesRange,
+                publisher = meta.publisher
             )
         }
     }

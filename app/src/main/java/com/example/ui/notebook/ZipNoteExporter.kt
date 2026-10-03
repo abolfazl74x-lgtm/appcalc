@@ -56,14 +56,21 @@ class ZipNoteExporter(private val context: Context) {
                         }
                     }
                     BlockType.IMAGE -> {
-                        val extension = getExtensionFromUri(block.mediaUri) ?: "jpg"
-                        val fileName = "image_$imageCounter.$extension"
-                        val destFile = File(mediaDir, fileName)
-                        if (copyMedia(block.mediaUri, destFile)) {
-                            appendLine("### $blockTime - Image")
-                            appendLine("![](media/$fileName)")
+                        val uris = block.getAllImageUris()
+                        uris.forEach { uri ->
+                            val extension = getExtensionFromUri(uri) ?: "jpg"
+                            val fileName = "image_$imageCounter.$extension"
+                            val destFile = File(mediaDir, fileName)
+                            if (copyMedia(uri, destFile)) {
+                                appendLine("### $blockTime - Image")
+                                appendLine("![](media/$fileName)")
+                                appendLine()
+                                imageCounter++
+                            }
+                        }
+                        if (block.textContent.isNotBlank()) {
+                            appendLine("Caption: ${block.textContent}")
                             appendLine()
-                            imageCounter++
                         }
                     }
                     BlockType.AUDIO -> {

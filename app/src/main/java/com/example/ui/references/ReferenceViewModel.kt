@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.DatabaseProvider
+import com.example.data.references.CrossrefMetadataHelper
+import com.example.data.references.ExtractedPdfPage
 import com.example.data.references.FolderEntity
 import com.example.data.references.PageSearchResult
 import com.example.data.references.PaperEntity
@@ -127,6 +129,9 @@ class ReferenceViewModel(
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
 
+    private val _isFetchingMetadata = MutableStateFlow(false)
+    val isFetchingMetadata: StateFlow<Boolean> = _isFetchingMetadata.asStateFlow()
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -169,16 +174,20 @@ class ReferenceViewModel(
 
     /**
      * Imports a PDF from a given SAF [Uri] on [Dispatchers.IO], extracts metadata
-     * and page-by-page text, persists a local copy, and inserts into Room.
+     * via Mendeley-style Crossref DOI lookup with local fallback, persists a local copy,
+     * and inserts into Room FTS.
      */
     fun importPdf(uri: Uri, folderId: Int?) {
         viewModelScope.launch(Dispatchers.IO) {
             _isImporting.value = true
-            _statusMessage.value = "Extracting PDF metadata & indexing pages..."
+            _isFetchingMetadata.value = true
+            _statusMessage.value = "Scanning DOI and fetching from Crossref..."
 
             runCatching {
-                // 1. Process PDF metadata and extract discrete pages
+                // 1. Process PDF metadata (Crossref DOI search with local fallback)
                 val processResult = pdfProcessor.processPdf(uri).getOrThrow()
+                _isFetchingMetadata.value = false
+                _statusMessage.value = "Indexing ${processResult.pages.size} pages into library..."
 
                 // 2. Persist local copy in application sandbox storage
                 val localSavedUri = savePdfLocally(uri, processResult.originalFileName)
@@ -191,12 +200,39 @@ class ReferenceViewModel(
                     journal = processResult.journal,
                     year = processResult.year,
                     uri = localSavedUri,
-                    addedDate = System.currentTimeMillis()
+                    addedDate = System.currentTimeMillis(),
+                    doi = processResult.doi,
+                    fileSize = processResult.fileSize,
+                    abstractText = processResult.abstractText,
+                    keywords = processResult.keywords,
+                    volume = processResult.volume,
+                    issue = processResult.issue,
+                    pagesRange = processResult.pagesRange,
+                    publisher = processResult.publisher
                 )
+
+                // Page 0: Comprehensive Metadata, Overview & Abstract Index
+                // Enables instant FTS search across Title, Authors, Journal, DOI, Publisher, Keywords, and Abstract!
+                val pagesWithMetadata = mutableListOf<ExtractedPdfPage>()
+                val metaOverview = buildString {
+                    append("Title: ").append(processResult.title).append("\n")
+                    append("Authors: ").append(processResult.author).append("\n")
+                    if (processResult.journal.isNotBlank()) append("Journal: ").append(processResult.journal).append(" ")
+                    if (processResult.volume.isNotBlank()) append("Vol. ").append(processResult.volume).append(" ")
+                    if (processResult.issue.isNotBlank()) append("No. ").append(processResult.issue).append(" ")
+                    if (processResult.pagesRange.isNotBlank()) append("pp. ").append(processResult.pagesRange).append("\n")
+                    if (processResult.year.isNotBlank()) append("Year: ").append(processResult.year).append("\n")
+                    if (processResult.doi.isNotBlank()) append("DOI: ").append(processResult.doi).append("\n")
+                    if (processResult.publisher.isNotBlank()) append("Publisher: ").append(processResult.publisher).append("\n")
+                    if (processResult.keywords.isNotBlank()) append("Keywords: ").append(processResult.keywords).append("\n")
+                    if (processResult.abstractText.isNotBlank()) append("Abstract: ").append(processResult.abstractText).append("\n")
+                }
+                pagesWithMetadata.add(ExtractedPdfPage(pageNumber = 0, text = metaOverview.trim()))
+                pagesWithMetadata.addAll(processResult.pages)
 
                 referenceDao.insertPaperWithPages(
                     paper = paper,
-                    pages = processResult.pages
+                    pages = pagesWithMetadata
                 )
 
                 _statusMessage.value = "Successfully imported: \"${processResult.title.take(30)}...\" (${processResult.pages.size} pages indexed)"
@@ -204,7 +240,63 @@ class ReferenceViewModel(
                 _statusMessage.value = "Import failed: ${error.localizedMessage ?: "Unknown error"}"
             }
 
+            _isFetchingMetadata.value = false
             _isImporting.value = false
+        }
+    }
+
+    /**
+     * Updates paper metadata (title, authors, journal, year, doi) in Room.
+     */
+    fun updatePaperMetadata(paperId: Int, title: String, authors: String, journal: String, year: String, doi: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = referenceDao.getPaperById(paperId) ?: return@launch
+            val updated = existing.copy(
+                title = title.trim(),
+                authors = authors.trim(),
+                journal = journal.trim(),
+                year = year.trim(),
+                doi = doi.trim()
+            )
+            referenceDao.updatePaper(updated)
+            _statusMessage.value = "Metadata updated successfully!"
+        }
+    }
+
+    /**
+     * Re-queries Crossref API for an existing paper using its DOI or a newly entered DOI.
+     */
+    fun fetchCrossrefForPaper(paperId: Int, targetDoi: String) {
+        val clean = CrossrefMetadataHelper.cleanDoi(targetDoi)
+        if (clean.isBlank()) {
+            _statusMessage.value = "Invalid or blank DOI"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _isFetchingMetadata.value = true
+            _statusMessage.value = "Querying Crossref for DOI: $clean..."
+            val result = CrossrefMetadataHelper.fetchMetadataByDoi(clean)
+            result.onSuccess { meta ->
+                val existing = referenceDao.getPaperById(paperId) ?: return@onSuccess
+                val updated = existing.copy(
+                    title = meta.title.ifBlank { existing.title },
+                    authors = meta.authors.ifBlank { existing.authors },
+                    journal = meta.journal.ifBlank { existing.journal },
+                    year = meta.year.ifBlank { existing.year },
+                    doi = meta.doi,
+                    abstractText = meta.abstractText.ifBlank { existing.abstractText },
+                    keywords = meta.keywords.ifBlank { existing.keywords },
+                    volume = meta.volume.ifBlank { existing.volume },
+                    issue = meta.issue.ifBlank { existing.issue },
+                    pagesRange = meta.pagesRange.ifBlank { existing.pagesRange },
+                    publisher = meta.publisher.ifBlank { existing.publisher }
+                )
+                referenceDao.updatePaper(updated)
+                _statusMessage.value = "Enriched from Crossref: \"${meta.title.take(35)}...\""
+            }.onFailure { e ->
+                _statusMessage.value = "Crossref lookup failed: ${e.message}"
+            }
+            _isFetchingMetadata.value = false
         }
     }
 
@@ -257,10 +349,11 @@ class ReferenceViewModel(
 
     /**
      * Sanitizes user input into a safe FTS4 query with prefix wildcard support.
-     * Prevents SQLite FTS syntax errors on special characters and supports partial token matching.
+     * Strips SQLite FTS syntax operators and punctuation (including hyphens and slashes)
+     * so chemical names, abbreviations, and DOIs (e.g., ATR-FTIR, 10.1021/acs) search cleanly without syntax errors.
      */
     private fun sanitizeFtsQuery(raw: String): String {
-        val cleaned = raw.replace(Regex("[*\"\'^~:()]"), " ").trim()
+        val cleaned = raw.replace(Regex("[*\"\'^~:()\\-/,.;?!\\[\\]{}]"), " ").trim()
         if (cleaned.isBlank()) return ""
         val terms = cleaned.split("\\s+".toRegex()).filter { it.isNotBlank() }
         if (terms.isEmpty()) return ""

@@ -29,5 +29,13 @@ data class PaperEntity(
     val journal: String = "",
     val year: String = "",
     val uri: String,
-    val addedDate: Long = System.currentTimeMillis()
+    val addedDate: Long = System.currentTimeMillis(),
+    val doi: String = "",
+    val fileSize: String = "",
+    val abstractText: String = "",
+    val keywords: String = "",
+    val volume: String = "",
+    val issue: String = "",
+    val pagesRange: String = "",
+    val publisher: String = ""
 )

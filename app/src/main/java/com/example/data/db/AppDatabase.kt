@@ -39,7 +39,7 @@ import com.example.data.calctape.CalcTapeDao
     PaperEntity::class,
     PageFtsEntity::class,
     CalcTapeEntity::class
-], version = 19, exportSchema = false)
+], version = 22, exportSchema = false)
 @TypeConverters(NoteBlockConverters::class, PhReferenceTypeConverters::class, SafetyConverters::class, TimerConverters::class, WorkflowNodeTypeConverters::class, WorkflowTypeConverters::class, CalcTapeConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun labNoteDao(): LabNoteDao

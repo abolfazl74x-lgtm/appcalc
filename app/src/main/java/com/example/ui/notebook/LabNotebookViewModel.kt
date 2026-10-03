@@ -105,7 +105,28 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
                 note?.let {
                     _title.value = it.title
                     _noteTimestamp.value = it.timestamp
-                    _blocks.value = if (it.blocks.isEmpty()) listOf(NoteBlock(type = BlockType.TEXT)) else it.blocks
+                    _blocks.value = if (it.blocks.isEmpty()) {
+                        if (it.imageUris.isNotEmpty()) {
+                            listOf(
+                                NoteBlock(
+                                    type = BlockType.IMAGE,
+                                    imageUris = it.imageUris,
+                                    mediaUri = it.imageUris.firstOrNull()
+                                ),
+                                NoteBlock(type = BlockType.TEXT)
+                            )
+                        } else {
+                            listOf(NoteBlock(type = BlockType.TEXT))
+                        }
+                    } else {
+                        it.blocks.map { b ->
+                            if (b.type == BlockType.IMAGE && b.imageUris.isEmpty() && !b.mediaUri.isNullOrBlank()) {
+                                b.copy(imageUris = listOf(b.mediaUri))
+                            } else {
+                                b
+                            }
+                        }
+                    }
                     _isDirty.value = false
                 }
             }
@@ -134,9 +155,47 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun addMediaBlock(type: BlockType, mediaUri: String) {
-        val newMediaBlock = NoteBlock(type = type, mediaUri = mediaUri)
+        val newMediaBlock = if (type == BlockType.IMAGE) {
+            NoteBlock(type = type, mediaUri = mediaUri, imageUris = listOf(mediaUri))
+        } else {
+            NoteBlock(type = type, mediaUri = mediaUri)
+        }
         val newTextBlock = NoteBlock(type = BlockType.TEXT)
         _blocks.value = _blocks.value + newMediaBlock + newTextBlock
+        _isDirty.value = true
+    }
+
+    fun addImageGalleryBlock(imageUris: List<String>) {
+        if (imageUris.isEmpty()) return
+        val newMediaBlock = NoteBlock(
+            type = BlockType.IMAGE,
+            mediaUri = imageUris.firstOrNull(),
+            imageUris = imageUris
+        )
+        val newTextBlock = NoteBlock(type = BlockType.TEXT)
+        _blocks.value = _blocks.value + newMediaBlock + newTextBlock
+        _isDirty.value = true
+    }
+
+    fun removeImageFromBlock(blockId: String, imageIndex: Int) {
+        _blocks.value = _blocks.value.mapNotNull { block ->
+            if (block.id == blockId) {
+                val currentImages = block.getAllImageUris().toMutableList()
+                if (imageIndex in currentImages.indices) {
+                    currentImages.removeAt(imageIndex)
+                }
+                if (currentImages.isEmpty()) {
+                    null // If no images left in this block, remove block entirely
+                } else {
+                    block.copy(
+                        imageUris = currentImages,
+                        mediaUri = currentImages.firstOrNull()
+                    )
+                }
+            } else {
+                block
+            }
+        }
         _isDirty.value = true
     }
 
@@ -212,11 +271,16 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(Dispatchers.IO) {
             _exportState.value = ExportState.Loading
             try {
+                val allImageUris = currentBlocks
+                    .filter { it.type == BlockType.IMAGE }
+                    .flatMap { it.getAllImageUris() }
+
                 val note = LabNote(
                     id = if (_currentNoteId.value != -1) _currentNoteId.value else 0,
                     title = currentTitle.ifBlank { "Untitled Note" },
                     blocks = currentBlocks,
-                    timestamp = System.currentTimeMillis() // just for the export model
+                    timestamp = System.currentTimeMillis(),
+                    imageUris = allImageUris
                 )
 
                 val uri = if (format == ExportFormat.ZIP) {
@@ -274,11 +338,16 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
 
         if (currentTitle.isNotBlank() || nonEmptyBlocks.isNotEmpty()) {
             viewModelScope.launch {
+                val allImageUris = currentBlocks
+                    .filter { it.type == BlockType.IMAGE }
+                    .flatMap { it.getAllImageUris() }
+
                 val note = LabNote(
                     id = if (_currentNoteId.value != -1) _currentNoteId.value else 0,
                     title = currentTitle,
                     blocks = currentBlocks, // Save all blocks as they are currently in the UI
-                    timestamp = if (_currentNoteId.value != -1) _noteTimestamp.value else System.currentTimeMillis()
+                    timestamp = if (_currentNoteId.value != -1) _noteTimestamp.value else System.currentTimeMillis(),
+                    imageUris = allImageUris
                 )
                 repository.insertNote(note)
                 

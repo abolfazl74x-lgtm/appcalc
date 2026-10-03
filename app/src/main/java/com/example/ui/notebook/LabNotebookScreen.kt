@@ -10,7 +10,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import java.util.UUID
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -132,7 +136,7 @@ fun LabNotebookScreen(
         contract = ActivityResultContracts.TakePicture(),
         onResult = { success ->
             if (success) {
-                tempCameraFile?.let { viewModel.addMediaBlock(BlockType.IMAGE, Uri.fromFile(it).toString()) }
+                tempCameraFile?.let { viewModel.addImageGalleryBlock(listOf(Uri.fromFile(it).toString())) }
             }
         }
     )
@@ -160,24 +164,27 @@ fun LabNotebookScreen(
     )
 
     val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-        onResult = { uri ->
-            uri?.let { 
-                try {
-                    val inputStream = context.contentResolver.openInputStream(it)
-                    if (inputStream != null) {
-                        val file = File(context.filesDir, "gallery_image_${System.currentTimeMillis()}.jpg")
-                        file.outputStream().use { output ->
-                            inputStream.copyTo(output)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                val copiedUris = uris.map { uri ->
+                    try {
+                        val inputStream = context.contentResolver.openInputStream(uri)
+                        if (inputStream != null) {
+                            val file = File(context.filesDir, "gallery_image_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
+                            file.outputStream().use { output ->
+                                inputStream.copyTo(output)
+                            }
+                            inputStream.close()
+                            Uri.fromFile(file).toString()
+                        } else {
+                            uri.toString()
                         }
-                        inputStream.close()
-                        viewModel.addMediaBlock(BlockType.IMAGE, Uri.fromFile(file).toString())
-                    } else {
-                        viewModel.addMediaBlock(BlockType.IMAGE, it.toString())
+                    } catch (e: Exception) {
+                        uri.toString()
                     }
-                } catch (e: Exception) {
-                    viewModel.addMediaBlock(BlockType.IMAGE, it.toString())
                 }
+                viewModel.addImageGalleryBlock(copiedUris)
             }
         }
     )
@@ -290,7 +297,9 @@ fun LabNotebookScreen(
                     }
                     
                     IconButton(onClick = {
-                        galleryLauncher.launch("image/*")
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
                     }) {
                         Icon(Icons.Default.Image, contentDescription = "Choose from Gallery", tint = PrimaryPurple)
                     }
@@ -349,7 +358,8 @@ fun LabNotebookScreen(
                 BlockItem(
                     block = block,
                     onTextChange = { newText -> viewModel.updateBlockText(block.id, newText) },
-                    onRemove = { viewModel.removeBlock(block.id) }
+                    onRemove = { viewModel.removeBlock(block.id) },
+                    onRemoveImage = { pageIndex -> viewModel.removeImageFromBlock(block.id, pageIndex) }
                 )
             }
         }
@@ -357,7 +367,12 @@ fun LabNotebookScreen(
 }
 
 @Composable
-fun BlockItem(block: NoteBlock, onTextChange: (String) -> Unit, onRemove: () -> Unit) {
+fun BlockItem(
+    block: NoteBlock,
+    onTextChange: (String) -> Unit,
+    onRemove: () -> Unit,
+    onRemoveImage: (Int) -> Unit = {}
+) {
     val timestampStr = formatTimestamp(block.timestamp)
     
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -413,6 +428,8 @@ fun BlockItem(block: NoteBlock, onTextChange: (String) -> Unit, onRemove: () -> 
             val containerBg = if (isDark) Color(0xFF0F172A).copy(alpha = 0.60f) else Color(0xFFF1F5F9)
             val containerBorder = if (isDark) Color(0xFF1E293B) else Color(0xFFE2E8F0)
             val maxViewportHeight = (LocalConfiguration.current.screenHeightDp * 0.65f).dp
+            val images = remember(block.imageUris, block.mediaUri) { block.getAllImageUris() }
+            val pagerState = rememberPagerState(pageCount = { images.size })
 
             Column(
                 modifier = Modifier
@@ -422,31 +439,105 @@ fun BlockItem(block: NoteBlock, onTextChange: (String) -> Unit, onRemove: () -> 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = maxViewportHeight)
+                        .heightIn(min = 220.dp, max = maxViewportHeight)
                         .clip(RoundedCornerShape(16.dp))
                         .background(containerBg)
                         .border(BorderStroke(1.dp, containerBorder), RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    AsyncImage(
-                        model = block.mediaUri,
-                        contentDescription = "Note Image",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = maxViewportHeight),
-                        contentScale = ContentScale.Fit
-                    )
+                    if (images.isNotEmpty()) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 220.dp, max = maxViewportHeight)
+                        ) { page ->
+                            val currentUri = images.getOrNull(page)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 220.dp, max = maxViewportHeight),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = currentUri,
+                                    contentDescription = "Note Image ${page + 1} of ${images.size}",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = maxViewportHeight),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                        }
+
+                        // Modern Pager Indicator (dots + "dot 2 of 4") overlaying the bottom of the image
+                        if (images.size > 1) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color.Black.copy(alpha = 0.65f),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    // Dots
+                                    repeat(images.size) { index ->
+                                        val isSelected = pagerState.currentPage == index
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (isSelected) 8.dp else 6.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isSelected) Color.White else Color.White.copy(alpha = 0.45f)
+                                                )
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(4.dp))
+
+                                    Text(
+                                        text = "${pagerState.currentPage + 1} of ${images.size}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Delete "X" button at top-right corner
                     IconButton(
-                        onClick = onRemove,
+                        onClick = {
+                            if (images.isEmpty()) {
+                                onRemove()
+                            } else {
+                                val activeIndex = pagerState.currentPage.coerceIn(0, images.size - 1)
+                                onRemoveImage(activeIndex)
+                            }
+                        },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
                             .background(Color.Black.copy(alpha = 0.6f), CircleShape)
                             .size(36.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Remove Image", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Remove Image",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
+
+                // Caption text field below the pager block
                 OutlinedTextField(
                     value = block.textContent,
                     onValueChange = onTextChange,
@@ -602,4 +693,17 @@ fun formatTimestamp(isoString: String?): String {
     } catch (e: Exception) {
         ""
     }
+}
+
+@Composable
+fun NoteEditorScreen(
+    noteId: Int = -1,
+    viewModel: LabNotebookViewModel,
+    onBack: () -> Unit
+) {
+    LabNotebookScreen(
+        noteId = noteId,
+        viewModel = viewModel,
+        onBack = onBack
+    )
 }

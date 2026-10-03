@@ -285,6 +285,7 @@ val categories = listOf(
         calculators = listOf(
             CalculatorItem("Scientific Reference Center", "scientific_reference_center", icon = Icons.Default.LibraryBooks, subtitle = "PDF ingestion, full-text search, DOI metadata & nested folders"),
             CalculatorItem("Periodic Table", "periodic_table", icon = Icons.Default.TableChart, subtitle = "Interactive elements, electron configs, molar weights"),
+            CalculatorItem("Lab Calc Sheet", "lab_calc_sheet", icon = Icons.Default.TableView, subtitle = "Mini spreadsheet, cell formulas, SUM/AVERAGE & CSV export"),
             CalculatorItem("Calibration Curve & Regression", "calibration_curve"),
             CalculatorItem("4-Row pH Strip Analyzer", "ph_strip_analyzer"),
             CalculatorItem("Multi-Step Lab Stopwatch", "stopwatch"),

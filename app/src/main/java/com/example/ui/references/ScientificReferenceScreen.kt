@@ -78,6 +78,7 @@ fun ScientificReferenceScreen(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
+    val isFetchingMetadata by viewModel.isFetchingMetadata.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
 
     // Dialog & Interaction States
@@ -201,9 +202,9 @@ fun ScientificReferenceScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Background Extraction Progress Banner
+            // Background Extraction & Crossref Metadata Progress Banner
             AnimatedVisibility(
-                visible = isImporting,
+                visible = isImporting || isFetchingMetadata,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -223,8 +224,13 @@ fun ScientificReferenceScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Indexing PDF page-by-page...",
+                            text = if (isFetchingMetadata) {
+                                "Scanning DOI and fetching from Crossref..."
+                            } else {
+                                statusMessage ?: "Indexing PDF page-by-page..."
+                            },
                             style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
@@ -459,7 +465,12 @@ fun ScientificReferenceScreen(
                                     viewingPaper = result.paper
                                 },
                                 onMoveFolder = { paperToMove = result.paper },
-                                onDelete = { paperToDelete = result.paper }
+                                onDelete = { paperToDelete = result.paper },
+                                onFetchCrossref = {
+                                    if (result.paper.doi.isNotBlank()) {
+                                        viewModel.fetchCrossrefForPaper(result.paper.id, result.paper.doi)
+                                    }
+                                }
                             )
                         }
                     } else {
@@ -475,7 +486,12 @@ fun ScientificReferenceScreen(
                                     viewingPaper = paper
                                 },
                                 onMoveFolder = { paperToMove = paper },
-                                onDelete = { paperToDelete = paper }
+                                onDelete = { paperToDelete = paper },
+                                onFetchCrossref = {
+                                    if (paper.doi.isNotBlank()) {
+                                        viewModel.fetchCrossrefForPaper(paper.id, paper.doi)
+                                    }
+                                }
                             )
                         }
                     }
@@ -630,8 +646,12 @@ fun ReferenceCard(
     pageMatches: List<PageSearchResult>,
     onOpenPdf: (page: Int) -> Unit,
     onMoveFolder: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onFetchCrossref: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+
     ElevatedCard(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.elevatedCardColors(
@@ -677,8 +697,105 @@ fun ReferenceCard(
                 )
             }
 
+            // Journal & Citation details line (e.g. Biomaterials, Vol. 328, pp. 920-934)
+            val citation = remember(paper.journal, paper.volume, paper.issue, paper.pagesRange, paper.year) {
+                buildString {
+                    if (paper.journal.isNotBlank()) append(paper.journal)
+                    if (paper.volume.isNotBlank()) append(", Vol. ").append(paper.volume)
+                    if (paper.issue.isNotBlank()) append(" (${paper.issue})")
+                    if (paper.pagesRange.isNotBlank()) append(", pp. ").append(paper.pagesRange)
+                    if (paper.year.isNotBlank() && paper.journal.isNotBlank()) append(" (${paper.year})")
+                }
+            }
+            if (citation.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = citation,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Expandable Abstract Section
+            var isAbstractExpanded by remember { mutableStateOf(false) }
+            if (paper.abstractText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isAbstractExpanded = !isAbstractExpanded }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Subject,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Abstract",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Icon(
+                                imageVector = if (isAbstractExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (isAbstractExpanded) "Collapse" else "Expand",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = paper.abstractText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (isAbstractExpanded) 30 else 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Keywords Badges Row
+            if (paper.keywords.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                val keywordsList = remember(paper.keywords) {
+                    paper.keywords.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(keywordsList.take(6)) { kw ->
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                        ) {
+                            Text(
+                                text = kw,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // =================================================================
-            // Mendeley-Style Column of Page Matches with "Page {N}" Badges
+            // Mendeley-Style Column of Page Matches with "Page {N}" / "Overview" Badges
             // =================================================================
             if (pageMatches.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -703,28 +820,29 @@ fun ReferenceCard(
                     }
 
                     pageMatches.forEach { match ->
+                        val isOverview = match.pageNumber == 0
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            color = if (isOverview) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            border = BorderStroke(1.dp, if (isOverview) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onOpenPdf(match.pageNumber) }
+                                .clickable { onOpenPdf(if (isOverview) 1 else match.pageNumber) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.Top
                             ) {
-                                // "Page {pageNumber}" Badge
+                                // "Page {pageNumber}" / "Overview" Badge
                                 Surface(
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (isOverview) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                                     shape = RoundedCornerShape(4.dp),
                                     modifier = Modifier.padding(top = 1.dp)
                                 ) {
                                     Text(
-                                        text = "Page ${match.pageNumber}",
+                                        text = if (isOverview) "Overview" else "Page ${match.pageNumber}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        color = if (isOverview) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -733,7 +851,7 @@ fun ReferenceCard(
 
                                 // Snippet Text with highlighted <b> tags
                                 Text(
-                                    text = parseSnippetHtml(match.matchSnippet, MaterialTheme.colorScheme.primary),
+                                    text = parseSnippetHtml(match.matchSnippet, if (isOverview) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 12.5.sp,
                                         lineHeight = 18.sp
@@ -799,6 +917,52 @@ fun ReferenceCard(
                     )
                 }
 
+                // DOI Badge
+                if (paper.doi.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.clickable {
+                            clipboardManager.setText(AnnotatedString(paper.doi))
+                            Toast.makeText(context, "DOI copied: ${paper.doi}", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "DOI",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+
+                // Publisher Badge
+                if (paper.publisher.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    ) {
+                        Text(
+                            text = paper.publisher,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.weight(1f))
 
                 val formattedDate = remember(paper.addedDate) {
@@ -817,9 +981,6 @@ fun ReferenceCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             // Card Action Buttons
-            val context = LocalContext.current
-            val clipboardManager = LocalClipboardManager.current
-
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
@@ -852,6 +1013,18 @@ fun ReferenceCard(
                         contentDescription = "Copy Citation",
                         modifier = Modifier.size(20.dp)
                     )
+                }
+
+                // Refresh / Re-query Crossref Button
+                if (paper.doi.isNotBlank()) {
+                    IconButton(onClick = onFetchCrossref) {
+                        Icon(
+                            imageVector = Icons.Default.Sync,
+                            contentDescription = "Refresh from Crossref",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
                 // Delete Button
