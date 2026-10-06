@@ -267,4 +267,75 @@ class NormalityViewModel : ViewModel() {
     val result: StateFlow<String> = combine(massVolumeResult, selectedMode) { res, _ ->
         if (res.isValid) "${res.primaryValue} ${res.primaryUnit}" else ""
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    /**
+     * Dynamically constructs the mathematical formula and step label for tape import
+     * based on the active mode (Mass & Volume, Molarity Converter, or Concentrated Stock).
+     */
+    fun getExportFormula(): Pair<String, String> {
+        fun formatNum(value: Double): String {
+            return if (value == 0.0) "0"
+            else if (value % 1.0 == 0.0 && kotlin.math.abs(value) < 1e9) value.toLong().toString()
+            else {
+                val s = String.format(java.util.Locale.US, "%.6g", value)
+                if (s.contains(".") && !s.contains("e", ignoreCase = true)) s.trimEnd('0').trimEnd('.') else s
+            }
+        }
+
+        val reagent = _selectedReagent.value
+
+        return when (_selectedMode.value) {
+            NormalityMode.MASS_VOLUME -> {
+                val mVal = massInput.value.toDoubleOrNull() ?: 1.0
+                val massG = mVal * massUnit.value.toGrams
+                val eqVal = eqWeightInput.value.toDoubleOrNull() ?: reagent?.equivalentWeight ?: 1.0
+                val vVal = volInput.value.toDoubleOrNull() ?: 1000.0
+                val volL = vVal * volUnit.value.toLiters
+
+                val fMass = formatNum(massG)
+                val fEq = formatNum(eqVal)
+                val fVol = formatNum(volL)
+
+                // N = Mass(g) / (EqW * Volume(L))
+                val formula = "$fMass / ($fEq * $fVol)"
+                val label = if (reagent != null) "Normality of ${reagent.formula} (N)" else "Normality (N)"
+                formula to label
+            }
+            NormalityMode.MOLARITY_CONVERTER -> {
+                val inputVal = converterInputVal.value.toDoubleOrNull() ?: 1.0
+                val nFactor = converterNFactor.value
+                val fInput = formatNum(inputVal)
+                if (conversionDirection.value == MolarityConversionDirection.M_TO_N) {
+                    // N = M * n
+                    val formula = "$fInput * $nFactor"
+                    val label = if (reagent != null) "Normality of ${reagent.formula} (N)" else "Normality from Molarity (N)"
+                    formula to label
+                } else {
+                    // M = N / n
+                    val formula = "$fInput / $nFactor"
+                    val label = if (reagent != null) "Molarity of ${reagent.formula} (M)" else "Molarity from Normality (M)"
+                    formula to label
+                }
+            }
+            NormalityMode.CONCENTRATED_STOCK -> {
+                val sg = stockSpecificGravity.value.toDoubleOrNull() ?: 1.19
+                val purity = stockPurityPercent.value.toDoubleOrNull() ?: 37.0
+                val targetN = stockTargetNormality.value.toDoubleOrNull() ?: 1.0
+                val targetV = stockTargetVolume.value.toDoubleOrNull() ?: 1000.0
+                val targetVL = targetV * stockTargetVolUnit.value.toLiters
+                val eq = eqWeightInput.value.toDoubleOrNull() ?: reagent?.equivalentWeight ?: 1.0
+
+                val fTargetN = formatNum(targetN)
+                val fTargetVL = formatNum(targetVL)
+                val fEq = formatNum(eq)
+                val fSg = formatNum(sg)
+                val fPurity = formatNum(purity)
+
+                // V1(mL) = (targetN * targetVL * 1000 * eq) / (sg * 10 * purity)
+                val formula = "($fTargetN * $fTargetVL * 1000 * $fEq) / ($fSg * 10 * $fPurity)"
+                val label = if (reagent != null) "Stock Vol of ${reagent.formula} for $fTargetN N (mL)" else "Stock Vol for $fTargetN N (mL)"
+                formula to label
+            }
+        }
+    }
 }

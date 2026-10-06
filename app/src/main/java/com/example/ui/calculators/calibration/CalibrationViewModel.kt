@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,10 +19,11 @@ import kotlin.math.log10
 import kotlin.math.pow
 
 class CalibrationViewModel @JvmOverloads constructor(
-    application: Application? = null
-) : AndroidViewModel(application ?: Application()) {
+    application: Application = Application(),
+    private val savedStateHandle: SavedStateHandle? = null
+) : AndroidViewModel(application) {
 
-    private val appContext: Context? = application?.applicationContext
+    private val appContext: Context? = application.applicationContext
     private val prefs: SharedPreferences? by lazy {
         appContext?.getSharedPreferences("calibration_sessions_prefs", Context.MODE_PRIVATE)
     }
@@ -68,8 +70,45 @@ class CalibrationViewModel @JvmOverloads constructor(
 
     init {
         loadSavedSessionsFromDisk()
-        // Load an initial illustrative standard curve for instant visualization
-        loadExampleData()
+
+        // Read passed ID from navigation arguments via SavedStateHandle
+        val navSessionId: String? = savedStateHandle?.get<String>("sessionId")
+        if (navSessionId == null || navSessionId == "new" || navSessionId.isBlank()) {
+            clearAll()
+        } else {
+            val session = _savedSessions.value.find { it.id == navSessionId }
+            if (session != null) {
+                loadSession(session)
+            } else {
+                clearAll()
+                _errorMessage.value = "Calibration session not found."
+            }
+        }
+    }
+
+    /**
+     * Clears all points, unknowns, fit settings, and inputs to provide a fresh, blank calculator.
+     */
+    fun clearAll() {
+        _standardPoints.value = emptyList()
+        _unknownSamples.value = emptyList()
+        _fitType.value = FitType.LINEAR
+        _transformX.value = false
+        _transformY.value = false
+        _inputPointX.value = ""
+        _inputPointY.value = ""
+        _inputUnknownY.value = ""
+        _errorMessage.value = null
+        _regressionResult.value = null
+        _sessionNotice.value = null
+    }
+
+    fun refreshSavedSessions() {
+        loadSavedSessionsFromDisk()
+    }
+
+    fun getSessionById(sessionId: String): CalibrationSession? {
+        return _savedSessions.value.find { it.id == sessionId }
     }
 
     // =========================================================================
@@ -159,13 +198,7 @@ class CalibrationViewModel @JvmOverloads constructor(
     }
 
     fun resetToNewCalibration() {
-        _standardPoints.value = emptyList()
-        _unknownSamples.value = emptyList()
-        _fitType.value = FitType.LINEAR
-        _transformX.value = false
-        _transformY.value = false
-        _errorMessage.value = null
-        _regressionResult.value = null
+        clearAll()
         _sessionNotice.value = "Started fresh calibration curve."
     }
 

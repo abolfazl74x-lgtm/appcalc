@@ -28,7 +28,8 @@ data class TimelapseSession(
     val lastCapturedImagePath: String? = null,
     val errorMessage: String? = null,
     val isStitchingVideo: Boolean = false,
-    val isFlashEnabled: Boolean = false
+    val isFlashEnabled: Boolean = false,
+    val focusMode: TimelapseFocusMode = TimelapseFocusMode.AUTO
 ) {
     val directory: File
         get() = File(folderPath)

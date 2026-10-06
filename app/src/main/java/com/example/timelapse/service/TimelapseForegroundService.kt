@@ -21,6 +21,7 @@ import com.example.timelapse.camera.HeadlessCameraManager
 import com.example.timelapse.model.SessionStatus
 import com.example.timelapse.model.TimelapseSession
 import com.example.timelapse.receiver.TimelapseAlarmReceiver
+import com.example.timelapse.recovery.TimelapseRecoveryManager
 import com.example.timelapse.video.VideoStitcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +54,7 @@ class TimelapseForegroundService : LifecycleService() {
         const val EXTRA_SESSION_TITLE = "extra_session_title"
         const val EXTRA_LENS_FACING = "extra_lens_facing"
         const val EXTRA_FLASH_ENABLED = "extra_flash_enabled"
+        const val EXTRA_FOCUS_MODE = "extra_focus_mode"
 
         // Observable state for UI
         private val _currentSessionState = MutableStateFlow<TimelapseSession?>(null)
@@ -67,7 +69,8 @@ class TimelapseForegroundService : LifecycleService() {
             durationMinutes: Int,
             title: String,
             lensFacing: Int = CameraSelector.LENS_FACING_BACK,
-            isFlashEnabled: Boolean = false
+            isFlashEnabled: Boolean = false,
+            focusMode: com.example.timelapse.model.TimelapseFocusMode = com.example.timelapse.model.TimelapseFocusMode.AUTO
         ) {
             val intent = Intent(context, TimelapseForegroundService::class.java).apply {
                 action = ACTION_START_SESSION
@@ -76,6 +79,7 @@ class TimelapseForegroundService : LifecycleService() {
                 putExtra(EXTRA_SESSION_TITLE, title)
                 putExtra(EXTRA_LENS_FACING, lensFacing)
                 putExtra(EXTRA_FLASH_ENABLED, isFlashEnabled)
+                putExtra(EXTRA_FOCUS_MODE, focusMode.name)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -151,8 +155,16 @@ class TimelapseForegroundService : LifecycleService() {
         cameraManager.releaseResources()
 
         val intervalSeconds = intent.getIntExtra(EXTRA_INTERVAL_SECONDS, 60).coerceAtLeast(3)
-        val durationMinutes = intent.getIntExtra(EXTRA_DURATION_MINUTES, 60).coerceAtLeast(1)
+        val durationMinutes = intent.getIntExtra(EXTRA_DURATION_MINUTES, 60).coerceIn(1, 1440) // Up to 24 hours (1440 min)
         val isFlashEnabled = intent.getBooleanExtra(EXTRA_FLASH_ENABLED, false)
+        val focusModeName = intent.getStringExtra(EXTRA_FOCUS_MODE)
+        val focusMode = focusModeName?.let {
+            try {
+                com.example.timelapse.model.TimelapseFocusMode.valueOf(it)
+            } catch (e: Exception) {
+                com.example.timelapse.model.TimelapseFocusMode.AUTO
+            }
+        } ?: com.example.timelapse.model.TimelapseFocusMode.AUTO
 
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val defaultTitle = "TimeLapse_$timestamp"
@@ -179,11 +191,15 @@ class TimelapseForegroundService : LifecycleService() {
             lensFacing = lensFacing,
             folderPath = sessionFolder.absolutePath,
             createdAt = System.currentTimeMillis(),
-            isFlashEnabled = isFlashEnabled
+            isFlashEnabled = isFlashEnabled,
+            focusMode = focusMode
         )
 
         _currentSessionState.value = session
-        Log.i(TAG, "Started new session '${session.id}' in folder: ${sessionFolder.absolutePath} (flash: $isFlashEnabled)")
+        Log.i(TAG, "Started new session '${session.id}' in folder: ${sessionFolder.absolutePath} (flash: $isFlashEnabled, focus: $focusMode, max 24h supported)")
+
+        // Fault Tolerance: Persist session parameters immediately before any work starts
+        TimelapseRecoveryManager.recordSessionStart(this, session)
 
         promoteToForeground(session)
         handleCapturePhoto()
@@ -216,7 +232,8 @@ class TimelapseForegroundService : LifecycleService() {
                         lifecycleOwner = this@TimelapseForegroundService,
                         lensFacing = session.lensFacing,
                         outputFile = targetFile,
-                        isFlashEnabled = session.isFlashEnabled
+                        isFlashEnabled = session.isFlashEnabled,
+                        focusMode = session.focusMode
                     )
 
                     if (result.isSuccess) {
@@ -232,9 +249,17 @@ class TimelapseForegroundService : LifecycleService() {
                         _currentSessionState.value = updatedSession
                         updateNotification(updatedSession)
 
+                        // Fault Tolerance: Update persistent storage immediately after successful capture
+                        TimelapseRecoveryManager.recordFrameCaptured(
+                            context = this@TimelapseForegroundService,
+                            capturedCount = updatedCount,
+                            lastImagePath = targetFile.absolutePath
+                        )
+
                         if (isComplete) {
                             Log.i(TAG, "Target photos ($updatedCount) reached! Completing session.")
                             TimelapseAlarmManager.cancelAlarms(this@TimelapseForegroundService)
+                            TimelapseRecoveryManager.clearActiveSession(this@TimelapseForegroundService)
                             handleStitchVideo()
                         } else {
                             TimelapseAlarmManager.scheduleNextCapture(
@@ -268,6 +293,7 @@ class TimelapseForegroundService : LifecycleService() {
         TimelapseAlarmManager.cancelAlarms(this)
         TimelapseAlarmReceiver.releaseWakeLock()
         cameraManager.releaseResources()
+        TimelapseRecoveryManager.clearActiveSession(this)
         _currentSessionState.value = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -342,11 +368,18 @@ class TimelapseForegroundService : LifecycleService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val remainingMin = (session.estimatedRemainingSeconds / 60).coerceAtLeast(0)
+        val remainingSec = session.estimatedRemainingSeconds
+        val formattedRemaining = if (remainingSec >= 3600) {
+            val h = remainingSec / 3600
+            val m = (remainingSec % 3600) / 60
+            "${h}h ${m}m"
+        } else {
+            "${(remainingSec / 60).coerceAtLeast(0)}m"
+        }
         val contentText = getString(
             R.string.notification_timelapse_running,
             session.capturedCount,
-            "${remainingMin}m"
+            formattedRemaining
         )
 
         return NotificationCompat.Builder(this, CHANNEL_SERVICE_ID)

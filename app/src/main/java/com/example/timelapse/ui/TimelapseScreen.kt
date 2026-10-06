@@ -9,10 +9,12 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import com.example.timelapse.camera.CameraFocusHelper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
@@ -80,6 +82,7 @@ fun TimelapseScreen(
     val canScheduleExactAlarms by viewModel.canScheduleExactAlarms.collectAsStateWithLifecycle()
     val isBlackoutMode by viewModel.isBlackoutMode.collectAsStateWithLifecycle()
     val stitchingStatusMessage by viewModel.stitchingStatusMessage.collectAsStateWithLifecycle()
+    val interruptedSession by viewModel.interruptedSession.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -116,6 +119,7 @@ fun TimelapseScreen(
     LaunchedEffect(Unit) {
         viewModel.checkSystemSettings()
         viewModel.loadPastSessions()
+        viewModel.checkInterruptedSession()
         if (!hasCameraPermission) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -369,6 +373,18 @@ fun TimelapseScreen(
 
                             if (showFramingPreview && hasCameraPermission) {
                                 Spacer(modifier = Modifier.height(12.dp))
+                                var previewCamera by remember { mutableStateOf<Camera?>(null) }
+
+                                LaunchedEffect(config.focusMode, previewCamera) {
+                                    previewCamera?.let { cam ->
+                                        CameraFocusHelper.applyFocusMode(
+                                            cameraControl = cam.cameraControl,
+                                            cameraInfo = cam.cameraInfo,
+                                            focusMode = config.focusMode
+                                        )
+                                    }
+                                }
+
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -376,31 +392,39 @@ fun TimelapseScreen(
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(Color.Black)
                                 ) {
-                                    AndroidView(
-                                        factory = { ctx ->
-                                            val previewView = PreviewView(ctx).apply {
-                                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                            }
-                                            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                                            cameraProviderFuture.addListener({
-                                                val cameraProvider = cameraProviderFuture.get()
-                                                val preview = Preview.Builder().build().also {
-                                                    it.setSurfaceProvider(previewView.surfaceProvider)
+                                    key(config.lensFacing) {
+                                        AndroidView(
+                                            factory = { ctx ->
+                                                val previewView = PreviewView(ctx).apply {
+                                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                                 }
-                                                val cameraSelector = CameraSelector.Builder()
-                                                    .requireLensFacing(config.lensFacing)
-                                                    .build()
-                                                try {
-                                                    cameraProvider.unbindAll()
-                                                    cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
-                                                } catch (e: Exception) {
-                                                    e.printStackTrace()
-                                                }
-                                            }, ContextCompat.getMainExecutor(ctx))
-                                            previewView
-                                        },
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                                                cameraProviderFuture.addListener({
+                                                    val cameraProvider = cameraProviderFuture.get()
+                                                    val preview = Preview.Builder().build().also {
+                                                        it.setSurfaceProvider(previewView.surfaceProvider)
+                                                    }
+                                                    val cameraSelector = CameraSelector.Builder()
+                                                        .requireLensFacing(config.lensFacing)
+                                                        .build()
+                                                    try {
+                                                        cameraProvider.unbindAll()
+                                                        val cam = cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
+                                                        previewCamera = cam
+                                                        CameraFocusHelper.applyFocusMode(
+                                                            cameraControl = cam.cameraControl,
+                                                            cameraInfo = cam.cameraInfo,
+                                                            focusMode = config.focusMode
+                                                        )
+                                                    } catch (e: Exception) {
+                                                        e.printStackTrace()
+                                                    }
+                                                }, ContextCompat.getMainExecutor(ctx))
+                                                previewView
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
@@ -422,6 +446,7 @@ fun TimelapseScreen(
                         onTitleChanged = { viewModel.updateTitle(it) },
                         onToggleLens = { viewModel.toggleLensFacing() },
                         onToggleFlash = { viewModel.toggleFlash() },
+                        onFocusModeSelected = { viewModel.updateFocusMode(it) },
                         onStartSession = {
                             if (!hasCameraPermission) {
                                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -507,6 +532,66 @@ fun TimelapseScreen(
                 }
             }
         }
+    }
+
+    // Crash & Shutdown Recovery Dialog
+    if (interruptedSession != null) {
+        val session = interruptedSession!!
+        AlertDialog(
+            onDismissRequest = { /* Require explicit action from user */ },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = AmberAccent,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Interrupted Session Found",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "An interrupted time-lapse session was found from \"${session.title}\".",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "The device may have rebooted, shut down, or the app process was terminated. We successfully preserved all ${session.actualFileCount} captured photos on persistent storage.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Would you like to stitch the recovered photos into an MP4 video or discard them?",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.stitchRecoveredSession(session) },
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanPrimary),
+                    modifier = Modifier.testTag("stitch_recovered_button")
+                ) {
+                    Icon(Icons.Default.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Stitch Recovered Photos")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.discardRecoveredSession(session) },
+                    modifier = Modifier.testTag("discard_recovered_button")
+                ) {
+                    Text("Discard", color = RedDanger)
+                }
+            }
+        )
     }
 
     // Delete Confirmation Dialog

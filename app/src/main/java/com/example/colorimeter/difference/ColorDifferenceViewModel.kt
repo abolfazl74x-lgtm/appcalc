@@ -26,7 +26,9 @@ data class ColorSlotState(
     val g: Int,
     val b: Int,
     val color: Color,
-    val lab: Triple<Double, Double, Double>
+    val lab: Triple<Double, Double, Double>,
+    val hsv: Triple<Float, Float, Float> = ColorDifferenceMath.rgbToHsv(r, g, b),
+    val cmyk: com.example.colorimeter.Quad<Int, Int, Int, Int> = ColorDifferenceMath.rgbToCmyk(r, g, b)
 )
 
 class ColorDifferenceViewModel(application: Application) : AndroidViewModel(application) {
@@ -44,8 +46,71 @@ class ColorDifferenceViewModel(application: Application) : AndroidViewModel(appl
     private val _deltaEResult = MutableStateFlow(computeDeltaE(_referenceState.value, _sampleState.value))
     val deltaEResult: StateFlow<ColorDifferenceMath.DeltaEResult> = _deltaEResult.asStateFlow()
 
+    private val _rgbDifference = MutableStateFlow(
+        ColorDifferenceMath.calculateRgbDifference(
+            Triple(_referenceState.value.r, _referenceState.value.g, _referenceState.value.b),
+            Triple(_sampleState.value.r, _sampleState.value.g, _sampleState.value.b)
+        )
+    )
+    val rgbDifference: StateFlow<ColorDifferenceMath.RgbChannelDifference> = _rgbDifference.asStateFlow()
+
+    private val _hsvDifference = MutableStateFlow(
+        ColorDifferenceMath.calculateHsvDifference(_referenceState.value.hsv, _sampleState.value.hsv)
+    )
+    val hsvDifference: StateFlow<ColorDifferenceMath.HsvChannelDifference> = _hsvDifference.asStateFlow()
+
+    private val _cmykDifference = MutableStateFlow(
+        ColorDifferenceMath.calculateCmykDifference(_referenceState.value.cmyk, _sampleState.value.cmyk)
+    )
+    val cmykDifference: StateFlow<ColorDifferenceMath.CmykChannelDifference> = _cmykDifference.asStateFlow()
+
     private val _savedMeasurements = MutableStateFlow<List<DeltaEMeasurement>>(loadPersistedMeasurements())
     val savedMeasurements: StateFlow<List<DeltaEMeasurement>> = _savedMeasurements.asStateFlow()
+
+    /**
+     * Converts raw RGB values into HSV (Hue 0-360°, Saturation 0-100%, Value 0-100%).
+     */
+    fun rgbToHsv(r: Int, g: Int, b: Int): Triple<Float, Float, Float> =
+        ColorDifferenceMath.rgbToHsv(r, g, b)
+
+    /**
+     * Converts raw RGB values into CMYK percentages (Cyan, Magenta, Yellow, Key/Black 0-100%).
+     */
+    fun rgbToCmyk(r: Int, g: Int, b: Int): com.example.colorimeter.Quad<Int, Int, Int, Int> =
+        ColorDifferenceMath.rgbToCmyk(r, g, b)
+
+    /**
+     * Calculates the shortest angular distance on the 360-degree color wheel for Hue difference.
+     */
+    fun calculateShortestHueDiff(refHue: Float, testHue: Float): Float =
+        ColorDifferenceMath.calculateShortestHueDiff(refHue, testHue)
+
+    /**
+     * Computes RGB channel difference (Test - Reference).
+     */
+    fun calculateRgbDifference(
+        refRgb: Triple<Int, Int, Int>,
+        testRgb: Triple<Int, Int, Int>
+    ): ColorDifferenceMath.RgbChannelDifference =
+        ColorDifferenceMath.calculateRgbDifference(refRgb, testRgb)
+
+    /**
+     * Computes HSV channel difference (Test - Reference).
+     */
+    fun calculateHsvDifference(
+        refHsv: Triple<Float, Float, Float>,
+        testHsv: Triple<Float, Float, Float>
+    ): ColorDifferenceMath.HsvChannelDifference =
+        ColorDifferenceMath.calculateHsvDifference(refHsv, testHsv)
+
+    /**
+     * Computes CMYK channel difference (Test - Reference).
+     */
+    fun calculateCmykDifference(
+        refCmyk: com.example.colorimeter.Quad<Int, Int, Int, Int>,
+        testCmyk: com.example.colorimeter.Quad<Int, Int, Int, Int>
+    ): ColorDifferenceMath.CmykChannelDifference =
+        ColorDifferenceMath.calculateCmykDifference(refCmyk, testCmyk)
 
     fun updateReferenceHex(newHex: String) {
         val parsed = ColorDifferenceMath.hexToRgb(newHex) ?: return
@@ -55,7 +120,9 @@ class ColorDifferenceViewModel(application: Application) : AndroidViewModel(appl
             g = parsed.second,
             b = parsed.third,
             color = Color(parsed.first, parsed.second, parsed.third),
-            lab = ColorDifferenceMath.rgbToLab(parsed.first, parsed.second, parsed.third)
+            lab = ColorDifferenceMath.rgbToLab(parsed.first, parsed.second, parsed.third),
+            hsv = ColorDifferenceMath.rgbToHsv(parsed.first, parsed.second, parsed.third),
+            cmyk = ColorDifferenceMath.rgbToCmyk(parsed.first, parsed.second, parsed.third)
         )
         _referenceState.value = newState
         recalculate()
@@ -71,7 +138,9 @@ class ColorDifferenceViewModel(application: Application) : AndroidViewModel(appl
             g = cg,
             b = cb,
             color = Color(cr, cg, cb),
-            lab = ColorDifferenceMath.rgbToLab(cr, cg, cb)
+            lab = ColorDifferenceMath.rgbToLab(cr, cg, cb),
+            hsv = ColorDifferenceMath.rgbToHsv(cr, cg, cb),
+            cmyk = ColorDifferenceMath.rgbToCmyk(cr, cg, cb)
         )
         recalculate()
     }
@@ -84,7 +153,9 @@ class ColorDifferenceViewModel(application: Application) : AndroidViewModel(appl
             g = parsed.second,
             b = parsed.third,
             color = Color(parsed.first, parsed.second, parsed.third),
-            lab = ColorDifferenceMath.rgbToLab(parsed.first, parsed.second, parsed.third)
+            lab = ColorDifferenceMath.rgbToLab(parsed.first, parsed.second, parsed.third),
+            hsv = ColorDifferenceMath.rgbToHsv(parsed.first, parsed.second, parsed.third),
+            cmyk = ColorDifferenceMath.rgbToCmyk(parsed.first, parsed.second, parsed.third)
         )
         _sampleState.value = newState
         recalculate()
@@ -100,7 +171,9 @@ class ColorDifferenceViewModel(application: Application) : AndroidViewModel(appl
             g = cg,
             b = cb,
             color = Color(cr, cg, cb),
-            lab = ColorDifferenceMath.rgbToLab(cr, cg, cb)
+            lab = ColorDifferenceMath.rgbToLab(cr, cg, cb),
+            hsv = ColorDifferenceMath.rgbToHsv(cr, cg, cb),
+            cmyk = ColorDifferenceMath.rgbToCmyk(cr, cg, cb)
         )
         recalculate()
     }
@@ -152,7 +225,15 @@ class ColorDifferenceViewModel(application: Application) : AndroidViewModel(appl
     }
 
     private fun recalculate() {
-        _deltaEResult.value = computeDeltaE(_referenceState.value, _sampleState.value)
+        val ref = _referenceState.value
+        val sample = _sampleState.value
+        _deltaEResult.value = computeDeltaE(ref, sample)
+        _rgbDifference.value = ColorDifferenceMath.calculateRgbDifference(
+            Triple(ref.r, ref.g, ref.b),
+            Triple(sample.r, sample.g, sample.b)
+        )
+        _hsvDifference.value = ColorDifferenceMath.calculateHsvDifference(ref.hsv, sample.hsv)
+        _cmykDifference.value = ColorDifferenceMath.calculateCmykDifference(ref.cmyk, sample.cmyk)
     }
 
     private fun computeDeltaE(ref: ColorSlotState, sample: ColorSlotState): ColorDifferenceMath.DeltaEResult {
@@ -167,7 +248,9 @@ class ColorDifferenceViewModel(application: Application) : AndroidViewModel(appl
             g = g,
             b = b,
             color = Color(r, g, b),
-            lab = ColorDifferenceMath.rgbToLab(r, g, b)
+            lab = ColorDifferenceMath.rgbToLab(r, g, b),
+            hsv = ColorDifferenceMath.rgbToHsv(r, g, b),
+            cmyk = ColorDifferenceMath.rgbToCmyk(r, g, b)
         )
     }
 

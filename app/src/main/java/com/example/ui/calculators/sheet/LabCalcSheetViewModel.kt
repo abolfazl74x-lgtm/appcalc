@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,8 +42,9 @@ data class QuickStats(
 )
 
 class LabCalcSheetViewModel @JvmOverloads constructor(
-    application: Application? = null
-) : AndroidViewModel(application ?: Application()) {
+    application: Application = Application(),
+    private val savedStateHandle: SavedStateHandle? = null
+) : AndroidViewModel(application) {
 
     companion object {
         val COLUMNS = listOf('A', 'B', 'C', 'D', 'E', 'F')
@@ -93,7 +95,26 @@ class LabCalcSheetViewModel @JvmOverloads constructor(
 
     init {
         loadSavedSheetsFromDisk()
-        loadSampleLabData()
+
+        val navSheetId: String? = savedStateHandle?.get<String>("sheetId")
+        if (navSheetId == null || navSheetId == "new" || navSheetId.isBlank()) {
+            clearAll()
+        } else {
+            val session = _savedSheets.value.find { it.id == navSheetId }
+            if (session != null) {
+                loadSheet(session)
+            } else {
+                clearAll()
+            }
+        }
+    }
+
+    fun refreshSavedSheets() {
+        loadSavedSheetsFromDisk()
+    }
+
+    fun getSheetById(sheetId: String): LabSheetSession? {
+        return _savedSheets.value.find { it.id == sheetId }
     }
 
     // =========================================================================
@@ -397,13 +418,18 @@ class LabCalcSheetViewModel @JvmOverloads constructor(
         if (cleanName.isBlank()) return false
 
         val currentData = rawCells.toMap()
+        val navSheetId: String? = savedStateHandle?.get<String>("sheetId")
+        val existingSession = _savedSheets.value.find { it.id == navSheetId || it.name == cleanName }
+        val idToUse = if (navSheetId != null && navSheetId != "new") navSheetId else (existingSession?.id ?: UUID.randomUUID().toString())
+
         val session = LabSheetSession(
+            id = idToUse,
             name = cleanName,
             cellsData = currentData,
             lastModified = System.currentTimeMillis()
         )
 
-        val updated = listOf(session) + _savedSheets.value.filter { it.name != cleanName }
+        val updated = listOf(session) + _savedSheets.value.filter { it.id != idToUse && it.name != cleanName }
         _savedSheets.value = updated
         persistSheetsToDisk(updated)
         _currentSheetName.value = cleanName

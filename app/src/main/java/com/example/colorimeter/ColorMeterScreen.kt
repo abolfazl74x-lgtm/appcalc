@@ -20,8 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
@@ -62,7 +65,13 @@ fun ColorMeterScreen(
     onColorSelected: ((hex: String, target: String) -> Unit)? = null,
     viewModel: ColorMeterViewModel = viewModel()
 ) {
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    var selectedTabIndex by remember { mutableIntStateOf(preferences.inputMode.tabIndex) }
+
+    LaunchedEffect(preferences.inputMode) {
+        selectedTabIndex = preferences.inputMode.tabIndex
+    }
+
     var isPaused by remember { mutableStateOf(false) }
     var colorResult by remember { mutableStateOf<ColorAnalysisResult?>(null) }
     val activeRoi by viewModel.activeRoi.collectAsStateWithLifecycle()
@@ -107,7 +116,7 @@ fun ColorMeterScreen(
             zoomScale = 1f
             panOffset = Offset.Zero
             if (bmp != null && viewportWidth > 0f && viewportHeight > 0f) {
-                colorResult = BitmapRoiColorExtractor.extractColor(
+                val raw = BitmapRoiColorExtractor.extractColor(
                     bitmap = bmp,
                     roi = activeRoi,
                     viewportWidth = viewportWidth,
@@ -115,6 +124,12 @@ fun ColorMeterScreen(
                     zoomScale = 1f,
                     panOffset = Offset.Zero
                 )
+                if (raw != null) {
+                    viewModel.updateLatestRawColor(raw)
+                    colorResult = viewModel.applyNormalizationIfEnabled(raw)
+                } else {
+                    colorResult = null
+                }
             }
         }
     }
@@ -193,6 +208,29 @@ fun ColorMeterScreen(
                                 text = if (captureTarget == "reference") "Use as Reference" else "Use as Sample",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (selectedTabIndex == 0 && hasCameraPermission) {
+                        IconButton(
+                            onClick = { viewModel.toggleTorch() },
+                            modifier = Modifier.testTag("toggle_torch_button")
+                        ) {
+                            Icon(
+                                imageVector = if (preferences.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                                contentDescription = if (preferences.torchEnabled) "Turn off torch" else "Turn on torch",
+                                tint = if (preferences.torchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.toggleCameraFacing() },
+                            modifier = Modifier.testTag("flip_camera_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Cameraswitch,
+                                contentDescription = "Switch front/rear camera",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -306,12 +344,14 @@ fun ColorMeterScreen(
                             viewportWidth = viewportWidth,
                             viewportHeight = viewportHeight,
                             calibration = calibration,
+                            preferences = preferences,
                             onBitmapProvider = { provider ->
                                 cameraBitmapProvider = provider
                             },
                             onColorExtracted = { result ->
                                 if (!isPaused) {
-                                    colorResult = result
+                                    viewModel.updateLatestRawColor(result)
+                                    colorResult = viewModel.applyNormalizationIfEnabled(result)
                                 }
                             }
                         )
@@ -433,6 +473,7 @@ fun ColorMeterScreen(
                 selectedMode = selectedTabIndex,
                 onModeSelected = { mode ->
                     selectedTabIndex = mode
+                    viewModel.updateInputMode(if (mode == 0) ColorimeterInputMode.LIVE_CAMERA else ColorimeterInputMode.FROM_IMAGE)
                     if (mode == 0) {
                         isPaused = false
                     }

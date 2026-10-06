@@ -41,6 +41,7 @@ fun LiveCameraView(
     viewportWidth: Float = 0f,
     viewportHeight: Float = 0f,
     calibration: CameraCalibrationSettings = CameraCalibrationSettings(),
+    preferences: ColorimeterPreferences = ColorimeterPreferences(),
     onBitmapProvider: ((() -> Bitmap?) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -52,6 +53,7 @@ fun LiveCameraView(
     val viewportWidthState by rememberUpdatedState(viewportWidth)
     val viewportHeightState by rememberUpdatedState(viewportHeight)
     val calibrationState by rememberUpdatedState(calibration)
+    val preferencesState by rememberUpdatedState(preferences)
 
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var previewViewInstance by remember { mutableStateOf<PreviewView?>(null) }
@@ -66,6 +68,18 @@ fun LiveCameraView(
                     null
                 }
             }
+        }
+    }
+
+    // Hardware settings binding (Torch, Exposure, Focus Mode) when preferences change
+    LaunchedEffect(
+        boundCamera,
+        preferences.torchEnabled,
+        preferences.exposureCompensationIndex,
+        preferences.focusMode
+    ) {
+        boundCamera?.let { cam ->
+            CameraHardwareApplier.applyPersistedHardwareSettings(cam, preferences)
         }
     }
 
@@ -121,7 +135,7 @@ fun LiveCameraView(
     }
 
     // Camera bind lifecycle effect: non-blocking asynchronous CameraProvider resolution
-    LaunchedEffect(previewViewInstance, calibration.selectedLens, calibration.colorTemperature) {
+    LaunchedEffect(previewViewInstance, calibration.selectedLens, calibration.colorTemperature, preferences.cameraFacing) {
         val pv = previewViewInstance ?: return@LaunchedEffect
         try {
             val cameraProvider = getProcessCameraProvider(context)
@@ -139,10 +153,19 @@ fun LiveCameraView(
                 }
                 camera2Extender.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, awbMode)
 
-                if (calibration.selectedLens == CameraLensOption.MACRO) {
+                if (preferences.focusMode == ColorimeterFocusMode.MACRO || calibration.selectedLens == CameraLensOption.MACRO) {
                     camera2Extender.setCaptureRequestOption(
                         CaptureRequest.CONTROL_AF_MODE,
                         CaptureRequest.CONTROL_AF_MODE_MACRO
+                    )
+                } else if (preferences.focusMode == ColorimeterFocusMode.INFINITY) {
+                    camera2Extender.setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CaptureRequest.CONTROL_AF_MODE_OFF
+                    )
+                    camera2Extender.setCaptureRequestOption(
+                        CaptureRequest.LENS_FOCUS_DISTANCE,
+                        0.0f
                     )
                 }
             }
@@ -169,24 +192,37 @@ fun LiveCameraView(
                 )
             )
 
-            // 3. CameraSelector based on selectedLens using Camera2CameraInfo physical lens filtering
-            val cameraSelector = selectCameraByLensOption(cameraProvider, calibration.selectedLens)
+            // 3. CameraSelector based on cameraFacing preference and selectedLens
+            val cameraSelector = if (preferences.cameraFacing == CameraFacing.FRONT) {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            } else {
+                selectCameraByLensOption(cameraProvider, calibration.selectedLens)
+            }
 
-            boundCamera = if (cameraProvider.hasCamera(cameraSelector)) {
+            // 4. Build UseCaseGroup and bind to lifecycle
+            val useCaseGroup = androidx.camera.core.UseCaseGroup.Builder()
+                .addUseCase(preview)
+                .addUseCase(imageAnalysis)
+                .build()
+
+            val cam = if (cameraProvider.hasCamera(cameraSelector)) {
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     cameraSelector,
-                    preview,
-                    imageAnalysis
+                    useCaseGroup
                 )
             } else {
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    imageAnalysis
+                    useCaseGroup
                 )
             }
+
+            boundCamera = cam
+
+            // 5. Automatically apply persisted hardware settings (Exposure, Torch, Focus Mode) to CameraControl
+            CameraHardwareApplier.applyPersistedHardwareSettings(cam, preferences)
         } catch (e: Exception) {
             e.printStackTrace()
         }

@@ -12,10 +12,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import android.app.Application
 import androidx.navigation.NavType
 import com.example.ui.calculators.labtape.CalcArchiveScreen
+import com.example.ui.calculators.labtape.SavedLabCalculationsArchiveScreen
 import com.example.ui.calculators.labtape.SmartLabTapeScreen
 import com.example.ui.calculators.labtape.SmartTapeCalculatorScreen
+import com.example.ui.calculators.labtape.SmartTapeViewModel
 import com.example.ui.calculators.buffer.BufferLibraryScreen
 import com.example.ui.calculators.buffer.BufferCalculatorScreen
 import com.example.ui.calculators.buffer.BufferViewModel
@@ -177,26 +180,88 @@ fun LabCalculatorApp() {
         }
         
         composable("smart_tape") {
-            CalcArchiveScreen(
+            SavedLabCalculationsArchiveScreen(
                 onBack = { navController.navigateUp() },
-                onNewTape = { navController.navigate("smart_lab_tape_calculator?tapeId=new") },
-                onOpenTape = { tapeId -> navController.navigate("smart_lab_tape_calculator?tapeId=$tapeId") }
+                onNewTape = { navController.navigate("lab_tape_detail/new") },
+                onOpenTape = { tapeId -> navController.navigate("lab_tape_detail/$tapeId") }
             )
         }
 
         composable("lab_calculator") {
-            CalcArchiveScreen(
+            SavedLabCalculationsArchiveScreen(
                 onBack = { navController.navigateUp() },
-                onNewTape = { navController.navigate("smart_lab_tape_calculator?tapeId=new") },
-                onOpenTape = { tapeId -> navController.navigate("smart_lab_tape_calculator?tapeId=$tapeId") }
+                onNewTape = { navController.navigate("lab_tape_detail/new") },
+                onOpenTape = { tapeId -> navController.navigate("lab_tape_detail/$tapeId") }
             )
         }
 
         composable("calc_archive") {
-            CalcArchiveScreen(
+            SavedLabCalculationsArchiveScreen(
                 onBack = { navController.navigateUp() },
-                onNewTape = { navController.navigate("smart_lab_tape_calculator?tapeId=new") },
-                onOpenTape = { tapeId -> navController.navigate("smart_lab_tape_calculator?tapeId=$tapeId") }
+                onNewTape = { navController.navigate("lab_tape_detail/new") },
+                onOpenTape = { tapeId -> navController.navigate("lab_tape_detail/$tapeId") }
+            )
+        }
+
+        composable(
+            route = "lab_tape_detail/{tapeId}?stepLabel={stepLabel}&formula={formula}&toolName={toolName}&paramsJson={paramsJson}&finalResult={finalResult}",
+            arguments = listOf(
+                navArgument("tapeId") {
+                    type = NavType.StringType
+                    defaultValue = "new"
+                },
+                navArgument("stepLabel") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("formula") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("toolName") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("paramsJson") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("finalResult") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { backStackEntry ->
+            val tapeId = backStackEntry.arguments?.getString("tapeId")
+            val stepLabel = backStackEntry.arguments?.getString("stepLabel")
+            val formula = backStackEntry.arguments?.getString("formula")
+            val toolName = backStackEntry.arguments?.getString("toolName")
+            val paramsJson = backStackEntry.arguments?.getString("paramsJson")
+            val finalResult = backStackEntry.arguments?.getString("finalResult")
+            val viewModel: SmartTapeViewModel = viewModel(
+                viewModelStoreOwner = backStackEntry,
+                factory = SmartTapeViewModel.Factory(
+                    application = androidx.compose.ui.platform.LocalContext.current.applicationContext as Application,
+                    savedStateHandle = backStackEntry.savedStateHandle
+                )
+            )
+            SmartLabTapeScreen(
+                tapeId = tapeId,
+                stepLabel = stepLabel,
+                formula = formula,
+                toolName = toolName,
+                paramsJson = paramsJson,
+                finalResult = finalResult,
+                viewModel = viewModel,
+                navController = navController,
+                onNavigateToTool = { route -> navController.navigate(route) },
+                savedStateHandle = backStackEntry.savedStateHandle,
+                onBack = { navController.popBackStack() }
             )
         }
 
@@ -213,7 +278,10 @@ fun LabCalculatorApp() {
             val tapeId = backStackEntry.arguments?.getString("tapeId")
             SmartLabTapeScreen(
                 tapeId = tapeId,
-                onBack = { navController.navigateUp() }
+                navController = navController,
+                onNavigateToTool = { route -> navController.navigate(route) },
+                savedStateHandle = backStackEntry.savedStateHandle,
+                onBack = { navController.popBackStack() }
             )
         }
 
@@ -228,9 +296,12 @@ fun LabCalculatorApp() {
             )
         ) { backStackEntry ->
             val tapeId = backStackEntry.arguments?.getString("tapeId")
-            SmartTapeCalculatorScreen(
+            SmartLabTapeScreen(
                 tapeId = tapeId,
-                onBack = { navController.navigateUp() }
+                navController = navController,
+                onNavigateToTool = { route -> navController.navigate(route) },
+                savedStateHandle = backStackEntry.savedStateHandle,
+                onBack = { navController.popBackStack() }
             )
         }
 
@@ -245,7 +316,10 @@ fun LabCalculatorApp() {
             val tapeId = backStackEntry.arguments?.getString("tapeId")
             SmartLabTapeScreen(
                 tapeId = tapeId,
-                onBack = { navController.navigateUp() }
+                navController = navController,
+                onNavigateToTool = { route -> navController.navigate(route) },
+                savedStateHandle = backStackEntry.savedStateHandle,
+                onBack = { navController.popBackStack() }
             )
         }
         
@@ -352,7 +426,15 @@ fun LabCalculatorApp() {
         composable("solubility_predictor") {
             SolubilityPredictorScreen(onBack = { navController.navigateUp() })
         }
-        composable("salt_dissolution") {
+        composable(
+            route = "salt_dissolution?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) {
             val viewModel: SaltDissolutionViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
             SaltDissolutionScreen(
                 viewModel = viewModel,
@@ -360,25 +442,140 @@ fun LabCalculatorApp() {
             )
         }
 
-        composable("molarity") {
+        composable(
+            route = "molarity?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val importMode = backStackEntry.arguments?.getBoolean("importMode") ?: false
             val viewModel: MolarityViewModel = viewModel()
             MolarityCalculatorScreen(
                 viewModel = viewModel,
-                onBack = { navController.navigateUp() }
-            )
-        }
-        
-        composable("solution_dilution") {
-            val viewModel: DilutionViewModel = viewModel()
-            DilutionCalculatorScreen(
-                viewModel = viewModel,
-                onBack = { navController.navigateUp() }
+                importMode = importMode,
+                navController = navController,
+                onBack = { navController.navigateUp() },
+                onSendToTape = { stepLabel, formula ->
+                    if (navController.previousBackStackEntry != null) {
+                        navController.previousBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+                        navController.previousBackStackEntry?.savedStateHandle?.set("importedLabel", stepLabel)
+                        navController.popBackStack()
+                    } else {
+                        navController.currentBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+                        navController.currentBackStackEntry?.savedStateHandle?.set("importedLabel", stepLabel)
+                        navController.navigate("smart_lab_tape_calculator")
+                    }
+                }
             )
         }
 
-        composable("species_concentration") {
+        composable(
+            route = "molarity_calculator?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val importMode = backStackEntry.arguments?.getBoolean("importMode") ?: false
+            val viewModel: MolarityViewModel = viewModel()
+            MolarityCalculatorScreen(
+                viewModel = viewModel,
+                importMode = importMode,
+                navController = navController,
+                onBack = { navController.navigateUp() },
+                onSendToTape = { stepLabel, formula ->
+                    if (navController.previousBackStackEntry != null) {
+                        navController.previousBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+                        navController.previousBackStackEntry?.savedStateHandle?.set("importedLabel", stepLabel)
+                        navController.popBackStack()
+                    } else {
+                        navController.currentBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+                        navController.currentBackStackEntry?.savedStateHandle?.set("importedLabel", stepLabel)
+                        navController.navigate("smart_lab_tape_calculator")
+                    }
+                }
+            )
+        }
+        
+        composable(
+            route = "solution_dilution?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val importMode = backStackEntry.arguments?.getBoolean("importMode") ?: false
+            val viewModel: DilutionViewModel = viewModel()
+            DilutionCalculatorScreen(
+                viewModel = viewModel,
+                importMode = importMode,
+                navController = navController,
+                onBack = { navController.navigateUp() },
+                onSendToTape = { stepLabel, formula ->
+                    if (navController.previousBackStackEntry != null) {
+                        navController.previousBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+                        navController.previousBackStackEntry?.savedStateHandle?.set("importedLabel", stepLabel)
+                        navController.popBackStack()
+                    } else {
+                        navController.currentBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+                        navController.currentBackStackEntry?.savedStateHandle?.set("importedLabel", stepLabel)
+                        navController.navigate("smart_lab_tape_calculator")
+                    }
+                }
+            )
+        }
+
+        composable(
+            route = "dilution_calculator?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val importMode = backStackEntry.arguments?.getBoolean("importMode") ?: false
+            val viewModel: DilutionViewModel = viewModel()
+            DilutionCalculatorScreen(
+                viewModel = viewModel,
+                importMode = importMode,
+                navController = navController,
+                onBack = { navController.navigateUp() },
+                onSendToTape = { stepLabel, formula ->
+                    if (navController.previousBackStackEntry != null) {
+                        navController.previousBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+                        navController.previousBackStackEntry?.savedStateHandle?.set("importedLabel", stepLabel)
+                        navController.popBackStack()
+                    } else {
+                        navController.currentBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+                        navController.currentBackStackEntry?.savedStateHandle?.set("importedLabel", stepLabel)
+                        navController.navigate("smart_lab_tape_calculator")
+                    }
+                }
+            )
+        }
+
+        composable(
+            route = "species_concentration?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val importMode = backStackEntry.arguments?.getBoolean("importMode") ?: false
             com.example.ui.calculators.speciesconcentration.SpeciesConcentrationScreen(
-                onBack = { navController.navigateUp() }
+                onBack = { navController.navigateUp() },
+                importMode = importMode,
+                navController = navController
             )
         }
         
@@ -390,7 +587,15 @@ fun LabCalculatorApp() {
             )
         }
         
-        composable("concentration") {
+        composable(
+            route = "concentration?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) {
             val viewModel: ConcentrationViewModel = viewModel()
             ConcentrationCalculatorScreen(
                 viewModel = viewModel,
@@ -457,11 +662,22 @@ fun LabCalculatorApp() {
             )
         }
         
-        composable("normality") {
+        composable(
+            route = "normality?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val importMode = backStackEntry.arguments?.getBoolean("importMode") ?: false
             val viewModel: NormalityViewModel = viewModel()
             NormalityCalculatorScreen(
                 viewModel = viewModel,
-                onBack = { navController.navigateUp() }
+                onBack = { navController.navigateUp() },
+                importMode = importMode,
+                navController = navController
             )
         }
         
@@ -844,25 +1060,85 @@ fun LabCalculatorApp() {
         
         composable("calibration_curve") {
             val viewModel: CalibrationViewModel = viewModel()
-            CalibrationScreen(
-                viewModel = viewModel,
-                onBack = { navController.navigateUp() },
-                onNavigateToArchive = { navController.navigate("calibration_archive") }
-            )
-        }
-        composable("calibration_archive") { backStackEntry ->
-            val parentEntry = remember(backStackEntry) {
-                navController.getBackStackEntry("calibration_curve")
-            }
-            val viewModel: CalibrationViewModel = viewModel(parentEntry)
             com.example.ui.calculators.calibration.SavedCalibrationsArchiveScreen(
                 viewModel = viewModel,
-                onBack = { navController.navigateUp() }
+                onBack = { navController.navigateUp() },
+                onNewCalibration = {
+                    navController.navigate("calibration_detail/new")
+                },
+                onLoadSession = { session ->
+                    navController.navigate("calibration_detail/${session.id}")
+                }
+            )
+        }
+        composable("calibration_archive") {
+            val viewModel: CalibrationViewModel = viewModel()
+            com.example.ui.calculators.calibration.SavedCalibrationsArchiveScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() },
+                onNewCalibration = {
+                    navController.navigate("calibration_detail/new")
+                },
+                onLoadSession = { session ->
+                    navController.navigate("calibration_detail/${session.id}")
+                }
+            )
+        }
+        composable(
+            route = "calibration_detail/{sessionId}",
+            arguments = listOf(
+                navArgument("sessionId") {
+                    type = NavType.StringType
+                    defaultValue = "new"
+                }
+            )
+        ) {
+            val viewModel: CalibrationViewModel = viewModel()
+            CalibrationScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+                onNavigateToArchive = { navController.popBackStack() }
             )
         }
         composable("lab_calc_sheet") {
+            val viewModel: com.example.ui.calculators.sheet.LabCalcSheetViewModel = viewModel()
+            com.example.ui.calculators.sheet.SavedLabSheetsArchiveScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() },
+                onNewSheet = {
+                    navController.navigate("lab_sheet_detail/new")
+                },
+                onLoadSheet = { session ->
+                    navController.navigate("lab_sheet_detail/${session.id}")
+                }
+            )
+        }
+        composable("lab_sheet_archive") {
+            val viewModel: com.example.ui.calculators.sheet.LabCalcSheetViewModel = viewModel()
+            com.example.ui.calculators.sheet.SavedLabSheetsArchiveScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() },
+                onNewSheet = {
+                    navController.navigate("lab_sheet_detail/new")
+                },
+                onLoadSheet = { session ->
+                    navController.navigate("lab_sheet_detail/${session.id}")
+                }
+            )
+        }
+        composable(
+            route = "lab_sheet_detail/{sheetId}",
+            arguments = listOf(
+                navArgument("sheetId") {
+                    type = NavType.StringType
+                    defaultValue = "new"
+                }
+            )
+        ) {
+            val viewModel: com.example.ui.calculators.sheet.LabCalcSheetViewModel = viewModel()
             com.example.ui.calculators.sheet.LabCalcSheetScreen(
-                onBack = { navController.navigateUp() }
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() }
             )
         }
         composable("ph_strip_analyzer") {

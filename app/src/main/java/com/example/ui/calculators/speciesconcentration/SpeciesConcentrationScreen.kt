@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import com.example.ui.components.ShareAction
 import java.util.Locale
 
@@ -43,10 +44,24 @@ private val PurpleLiquid = Color(0xFF7C3AED)
 fun SpeciesConcentrationScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    importMode: Boolean = false,
+    navController: NavController? = null,
+    onSendToTape: ((stepLabel: String, formula: String) -> Unit)? = null,
     viewModel: SpeciesConcentrationViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showTheoryDialog by remember { mutableStateOf(false) }
+
+    val sendToTapeAction: () -> Unit = {
+        val (formula, label) = viewModel.getExportFormula(state)
+        if (navController?.previousBackStackEntry != null) {
+            navController.previousBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+            navController.previousBackStackEntry?.savedStateHandle?.set("importedLabel", label)
+            navController.popBackStack()
+        } else if (onSendToTape != null) {
+            onSendToTape.invoke(label, formula)
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -55,7 +70,7 @@ fun SpeciesConcentrationScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Species Concentration Calculator",
+                            text = if (importMode) "Species Conc. (Tape Mode)" else "Species Concentration Calculator",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -81,6 +96,20 @@ fun SpeciesConcentrationScreen(
                     }
                 },
                 actions = {
+                    // Send to Smart Lab Tape action
+                    if (importMode || onSendToTape != null) {
+                        IconButton(
+                            onClick = { sendToTapeAction() },
+                            modifier = Modifier.testTag(if (importMode) "action_return_to_tape" else "action_send_to_tape")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ReceiptLong,
+                                contentDescription = if (importMode) "Calculate & Return to Tape" else "Send to Tape",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
                     IconButton(onClick = { showTheoryDialog = true }) {
                         Icon(Icons.Default.Info, contentDescription = "Stoichiometry Theory")
                     }
@@ -96,6 +125,8 @@ fun SpeciesConcentrationScreen(
     ) { innerPadding ->
         SpeciesConcentrationContent(
             viewModel = viewModel,
+            importMode = importMode,
+            onSendToTapeAction = sendToTapeAction,
             modifier = Modifier.padding(innerPadding)
         )
     }
@@ -135,6 +166,8 @@ fun SpeciesConcentrationScreen(
 @Composable
 fun SpeciesConcentrationContent(
     modifier: Modifier = Modifier,
+    importMode: Boolean = false,
+    onSendToTapeAction: (() -> Unit)? = null,
     viewModel: SpeciesConcentrationViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -169,6 +202,43 @@ fun SpeciesConcentrationContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
     ) {
+        if (importMode) {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tape_import_mode_banner"),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ReceiptLong,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Smart Lab Tape Mode",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "Configure target species and click 'Calculate & Return to Tape'.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Mode Selector: Solid Salt vs Liquid Stock
         item {
             SingleChoiceSegmentedButtonRow(
@@ -1154,6 +1224,25 @@ fun SpeciesConcentrationContent(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (importMode || onSendToTapeAction != null) {
+            item {
+                Button(
+                    onClick = { onSendToTapeAction?.invoke() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(if (importMode) "calculate_and_return_to_tape_button" else "button_send_to_tape"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    )
+                ) {
+                    Icon(Icons.Default.ReceiptLong, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (importMode) "Calculate & Return to Tape" else "Send Context to Smart Lab Tape")
                 }
             }
         }

@@ -33,6 +33,232 @@ object ColorDifferenceMath {
         SIGNIFICANT     // > 10.0
     }
 
+    data class RgbChannelDifference(
+        val deltaR: Int, // Test.r - Ref.r
+        val deltaG: Int, // Test.g - Ref.g
+        val deltaB: Int, // Test.b - Ref.b
+        val refR: Int,
+        val refG: Int,
+        val refB: Int,
+        val testR: Int,
+        val testG: Int,
+        val testB: Int
+    ) {
+        val helperTextR: String get() = when {
+            deltaR > 0 -> "Redder"
+            deltaR < 0 -> "Less Red / Cyan"
+            else -> "Identical Red"
+        }
+        val helperTextG: String get() = when {
+            deltaG > 0 -> "Greener"
+            deltaG < 0 -> "Less Green / Magenta"
+            else -> "Identical Green"
+        }
+        val helperTextB: String get() = when {
+            deltaB > 0 -> "Bluer"
+            deltaB < 0 -> "Less Blue / Yellow"
+            else -> "Identical Blue"
+        }
+        val euclideanDistance: Double get() = sqrt(
+            (deltaR.toDouble()).pow(2) + (deltaG.toDouble()).pow(2) + (deltaB.toDouble()).pow(2)
+        )
+    }
+
+    data class HsvChannelDifference(
+        val deltaH: Float, // Shortest angular distance on 360° color wheel (-180..+180)
+        val deltaS: Float, // Test.s - Ref.s (-100..+100 %)
+        val deltaV: Float, // Test.v - Ref.v (-100..+100 %)
+        val refH: Float,
+        val refS: Float,
+        val refV: Float,
+        val testH: Float,
+        val testS: Float,
+        val testV: Float
+    ) {
+        val helperTextH: String get() = when {
+            deltaH > 0.05f -> "Clockwise Shift"
+            deltaH < -0.05f -> "Counter-CW Shift"
+            else -> "Identical Hue"
+        }
+        val helperTextS: String get() = when {
+            deltaS > 0.05f -> "More Saturated"
+            deltaS < -0.05f -> "Less Saturated / Muted"
+            else -> "Identical Saturation"
+        }
+        val helperTextV: String get() = when {
+            deltaV > 0.05f -> "Brighter"
+            deltaV < -0.05f -> "Darker"
+            else -> "Identical Brightness"
+        }
+    }
+
+    data class CmykChannelDifference(
+        val deltaC: Int, // Test.c - Ref.c (-100..+100 %)
+        val deltaM: Int, // Test.m - Ref.m (-100..+100 %)
+        val deltaY: Int, // Test.y - Ref.y (-100..+100 %)
+        val deltaK: Int, // Test.k - Ref.k (-100..+100 %)
+        val refC: Int,
+        val refM: Int,
+        val refY: Int,
+        val refK: Int,
+        val testC: Int,
+        val testM: Int,
+        val testY: Int,
+        val testK: Int
+    ) {
+        val helperTextC: String get() = when {
+            deltaC > 0 -> "More Cyan"
+            deltaC < 0 -> "Less Cyan"
+            else -> "Identical Cyan"
+        }
+        val helperTextM: String get() = when {
+            deltaM > 0 -> "More Magenta"
+            deltaM < 0 -> "Less Magenta"
+            else -> "Identical Magenta"
+        }
+        val helperTextY: String get() = when {
+            deltaY > 0 -> "More Yellow"
+            deltaY < 0 -> "Less Yellow"
+            else -> "Identical Yellow"
+        }
+        val helperTextK: String get() = when {
+            deltaK > 0 -> "Darker / More Black"
+            deltaK < 0 -> "Lighter / Less Black"
+            else -> "Identical Black"
+        }
+    }
+
+    /**
+     * Converts sRGB (0-255) to HSV components:
+     * Hue: 0.0f - 360.0f degrees
+     * Saturation: 0.0f - 100.0f %
+     * Value: 0.0f - 100.0f %
+     */
+    fun rgbToHsv(rInput: Int, gInput: Int, bInput: Int): Triple<Float, Float, Float> {
+        val r = rInput.coerceIn(0, 255)
+        val g = gInput.coerceIn(0, 255)
+        val b = bInput.coerceIn(0, 255)
+        val hsvArray = FloatArray(3)
+        android.graphics.Color.RGBToHSV(r, g, b, hsvArray)
+        return Triple(
+            hsvArray[0],
+            (hsvArray[1] * 100f).coerceIn(0f, 100f),
+            (hsvArray[2] * 100f).coerceIn(0f, 100f)
+        )
+    }
+
+    /**
+     * Converts sRGB (0-255) to standard CMYK percentages (0-100%):
+     * C: Cyan (0-100%)
+     * M: Magenta (0-100%)
+     * Y: Yellow (0-100%)
+     * K: Key/Black (0-100%)
+     */
+    fun rgbToCmyk(rInput: Int, gInput: Int, bInput: Int): com.example.colorimeter.Quad<Int, Int, Int, Int> {
+        val r = rInput.coerceIn(0, 255)
+        val g = gInput.coerceIn(0, 255)
+        val b = bInput.coerceIn(0, 255)
+
+        val rPrime = r / 255.0
+        val gPrime = g / 255.0
+        val bPrime = b / 255.0
+
+        val k = 1.0 - max(max(rPrime, gPrime), bPrime)
+        var c = 0.0
+        var m = 0.0
+        var y = 0.0
+
+        if (k < 1.0) {
+            c = (1.0 - rPrime - k) / (1.0 - k)
+            m = (1.0 - gPrime - k) / (1.0 - k)
+            y = (1.0 - bPrime - k) / (1.0 - k)
+        }
+
+        return com.example.colorimeter.Quad(
+            (c * 100).roundToInt().coerceIn(0, 100),
+            (m * 100).roundToInt().coerceIn(0, 100),
+            (y * 100).roundToInt().coerceIn(0, 100),
+            (k * 100).roundToInt().coerceIn(0, 100)
+        )
+    }
+
+    /**
+     * Calculates the shortest angular distance on the 360-degree color wheel:
+     * e.g., if Ref=350° and Test=10°, ΔH is +20° (not -340°).
+     * If Ref=10° and Test=350°, ΔH is -20°.
+     * Result is strictly in (-180°, +180°].
+     */
+    fun calculateShortestHueDiff(refHue: Float, testHue: Float): Float {
+        var diff = (testHue - refHue) % 360f
+        while (diff <= -180f) diff += 360f
+        while (diff > 180f) diff -= 360f
+        return diff
+    }
+
+    /**
+     * Calculates the channel differences for RGB (Test - Reference).
+     */
+    fun calculateRgbDifference(
+        refRgb: Triple<Int, Int, Int>,
+        testRgb: Triple<Int, Int, Int>
+    ): RgbChannelDifference {
+        return RgbChannelDifference(
+            deltaR = testRgb.first - refRgb.first,
+            deltaG = testRgb.second - refRgb.second,
+            deltaB = testRgb.third - refRgb.third,
+            refR = refRgb.first,
+            refG = refRgb.second,
+            refB = refRgb.third,
+            testR = testRgb.first,
+            testG = testRgb.second,
+            testB = testRgb.third
+        )
+    }
+
+    /**
+     * Calculates the channel differences for HSV (Test - Reference).
+     * ΔH computes the shortest circular angular difference on the color wheel.
+     */
+    fun calculateHsvDifference(
+        refHsv: Triple<Float, Float, Float>,
+        testHsv: Triple<Float, Float, Float>
+    ): HsvChannelDifference {
+        return HsvChannelDifference(
+            deltaH = calculateShortestHueDiff(refHsv.first, testHsv.first),
+            deltaS = testHsv.second - refHsv.second,
+            deltaV = testHsv.third - refHsv.third,
+            refH = refHsv.first,
+            refS = refHsv.second,
+            refV = refHsv.third,
+            testH = testHsv.first,
+            testS = testHsv.second,
+            testV = testHsv.third
+        )
+    }
+
+    /**
+     * Calculates the channel differences for CMYK (Test - Reference).
+     */
+    fun calculateCmykDifference(
+        refCmyk: com.example.colorimeter.Quad<Int, Int, Int, Int>,
+        testCmyk: com.example.colorimeter.Quad<Int, Int, Int, Int>
+    ): CmykChannelDifference {
+        return CmykChannelDifference(
+            deltaC = testCmyk.first - refCmyk.first,
+            deltaM = testCmyk.second - refCmyk.second,
+            deltaY = testCmyk.third - refCmyk.third,
+            deltaK = testCmyk.fourth - refCmyk.fourth,
+            refC = refCmyk.first,
+            refM = refCmyk.second,
+            refY = refCmyk.third,
+            refK = refCmyk.fourth,
+            testC = testCmyk.first,
+            testM = testCmyk.second,
+            testY = testCmyk.third,
+            testK = testCmyk.fourth
+        )
+    }
+
     /**
      * Converts sRGB (0-255) to CIE XYZ under standard CIE D65 illuminant (2° standard observer).
      */

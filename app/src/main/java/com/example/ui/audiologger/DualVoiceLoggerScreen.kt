@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
@@ -110,7 +109,6 @@ fun DualVoiceLoggerScreen(
     }
 
     var logToDelete by remember { mutableStateOf<VoicePairLogEntity?>(null) }
-    var showAiVault by remember { mutableStateOf(false) }
     
     val isDictationActive = dictationStatus.state != DictationState.IDLE
     KeepScreenOn(keepOn = isDictationActive)
@@ -168,9 +166,6 @@ fun DualVoiceLoggerScreen(
                             contentDescription = "Sequential Review",
                             tint = if (isDictationActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
                         )
-                    }
-                    IconButton(onClick = { showAiVault = true }) {
-                        Icon(Icons.Default.Key, contentDescription = "AI Providers & Key Vault")
                     }
                     IconButton(onClick = { 
                         exportLauncher.launch("dual_voice_logs_${System.currentTimeMillis()}.zip") 
@@ -334,11 +329,6 @@ fun DualVoiceLoggerScreen(
                 }
             }
         }
-
-        com.example.ui.ai.AiKeyVaultDialog(
-            isOpen = showAiVault,
-            onDismiss = { showAiVault = false }
-        )
     }
 }
 

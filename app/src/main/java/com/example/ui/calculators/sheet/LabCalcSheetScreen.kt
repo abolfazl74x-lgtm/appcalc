@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Functions
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.Info
@@ -130,21 +131,28 @@ fun LabCalcSheetScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "Lab Calc Sheet",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = currentSheetName ?: "Mobile Laboratory Spreadsheet",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PrimaryPurple,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Lab Calc Sheet",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = currentSheetName ?: "Mobile Laboratory Spreadsheet",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PrimaryPurple,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -159,27 +167,9 @@ fun LabCalcSheetScreen(
                     }
                 },
                 actions = {
-                    // Selection Mode Toggle Button
-                    IconButton(
-                        onClick = { viewModel.toggleSelectionMode() },
-                        modifier = Modifier.testTag("action_toggle_selection_mode")
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isSelectionMode) PrimaryPurple else Color.Transparent,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.SelectAll,
-                                    contentDescription = if (isSelectionMode) "Disable Selection Mode" else "Enable Selection Mode",
-                                    tint = if (isSelectionMode) Color.White else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
+                    var showOverflowMenu by remember { mutableStateOf(false) }
 
-                    // Save Sheet action
+                    // 1. Save Sheet (Visible Action Icon)
                     IconButton(
                         onClick = {
                             saveSheetNameInput = currentSheetName ?: "Lab Session ${savedSheets.size + 1}"
@@ -193,26 +183,7 @@ fun LabCalcSheetScreen(
                         )
                     }
 
-                    // Load / Manage Sheets action
-                    IconButton(
-                        onClick = { showLoadDialog = true },
-                        modifier = Modifier.testTag("action_load_sheets")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (savedSheets.isNotEmpty()) {
-                                    Badge { Text("${savedSheets.size}") }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FolderOpen,
-                                contentDescription = "Saved Sheets"
-                            )
-                        }
-                    }
-
-                    // Export CSV Action
+                    // 2. Export CSV (Visible Action Icon)
                     IconButton(
                         onClick = {
                             val defaultName = "${(currentSheetName ?: "LabData").replace(" ", "_")}.csv"
@@ -227,27 +198,76 @@ fun LabCalcSheetScreen(
                         )
                     }
 
-                    // Clear All Action
-                    IconButton(
-                        onClick = { showClearDialog = true },
-                        modifier = Modifier.testTag("action_clear_sheet")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = "Clear All Cells",
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
+                    // 3. Overflow 3-dot Menu (DropdownMenu)
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("action_sheet_overflow_menu")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More Options"
+                            )
+                        }
 
-                    // Formula Reference Info
-                    IconButton(
-                        onClick = { showHelpDialog = true },
-                        modifier = Modifier.testTag("action_sheet_info")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = "Formula Reference"
-                        )
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            // Selection Mode toggle
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isSelectionMode) "Disable Selection Mode" else "Enable Selection Mode")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.SelectAll,
+                                        contentDescription = null,
+                                        tint = if (isSelectionMode) PrimaryPurple else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.toggleSelectionMode()
+                                },
+                                modifier = Modifier.testTag("menu_toggle_selection_mode")
+                            )
+
+                            // Clear / Delete Sheet
+                            DropdownMenuItem(
+                                text = {
+                                    Text("Clear All Cells", color = MaterialTheme.colorScheme.error)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteSweep,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showClearDialog = true
+                                },
+                                modifier = Modifier.testTag("menu_clear_sheet")
+                            )
+
+                            // Formula Reference / Info
+                            DropdownMenuItem(
+                                text = { Text("Formula Reference") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Info,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showHelpDialog = true
+                                },
+                                modifier = Modifier.testTag("menu_sheet_info")
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

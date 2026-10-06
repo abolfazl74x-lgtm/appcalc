@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.timelapse.data.TimelapseRepository
 import com.example.timelapse.model.SessionStatus
 import com.example.timelapse.model.TimelapseSession
+import com.example.timelapse.recovery.TimelapseRecoveryManager
 import com.example.timelapse.service.TimelapseForegroundService
 import com.example.timelapse.video.VideoStitcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,13 +28,40 @@ data class TimelapseConfig(
     val durationMinutes: Int = 60,
     val sessionTitle: String = "Lab Experiment Interval",
     val lensFacing: Int = CameraSelector.LENS_FACING_BACK,
-    val isFlashEnabled: Boolean = false
+    val isFlashEnabled: Boolean = false,
+    val focusMode: com.example.timelapse.model.TimelapseFocusMode = com.example.timelapse.model.TimelapseFocusMode.AUTO
 ) {
     val totalPhotos: Int
-        get() = ((durationMinutes * 60) / intervalSeconds).coerceAtLeast(1)
+        get() = if (intervalSeconds > 0) {
+            ((durationMinutes * 60L) / intervalSeconds).toInt().coerceAtLeast(1)
+        } else {
+            1
+        }
 
     val videoDurationSecAt30Fps: Float
         get() = totalPhotos / 30f
+
+    val formattedDuration: String
+        get() {
+            val hours = durationMinutes / 60
+            val mins = durationMinutes % 60
+            return when {
+                hours > 0 && mins > 0 -> "${hours}h ${mins}m"
+                hours > 0 -> "${hours}h"
+                else -> "${mins}m"
+            }
+        }
+
+    val formattedInterval: String
+        get() {
+            val mins = intervalSeconds / 60
+            val secs = intervalSeconds % 60
+            return when {
+                mins > 0 && secs > 0 -> "${mins}m ${secs}s"
+                mins > 0 -> "${mins}m"
+                else -> "${secs}s"
+            }
+        }
 }
 
 class TimelapseViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,9 +86,59 @@ class TimelapseViewModel(application: Application) : AndroidViewModel(applicatio
     private val _stitchingStatusMessage = MutableStateFlow<String?>(null)
     val stitchingStatusMessage: StateFlow<String?> = _stitchingStatusMessage.asStateFlow()
 
+    private val _interruptedSession = MutableStateFlow<TimelapseRecoveryManager.RecoverableSession?>(null)
+    val interruptedSession: StateFlow<TimelapseRecoveryManager.RecoverableSession?> = _interruptedSession.asStateFlow()
+
     init {
         checkSystemSettings()
         loadPastSessions()
+        checkInterruptedSession()
+    }
+
+    fun checkInterruptedSession() {
+        val context = getApplication<Application>()
+        if (!TimelapseForegroundService.isServiceRunning.value) {
+            val recovered = TimelapseRecoveryManager.checkInterruptedSession(context)
+            _interruptedSession.value = recovered
+        }
+    }
+
+    fun stitchRecoveredSession(session: TimelapseRecoveryManager.RecoverableSession) {
+        val context = getApplication<Application>()
+        viewModelScope.launch {
+            _stitchingStatusMessage.value = "Stitching ${session.actualFileCount} recovered frames into MP4 video..."
+            _interruptedSession.value = null
+            TimelapseRecoveryManager.clearActiveSession(context)
+
+            val sessionDir = File(session.folderPath)
+            val result = VideoStitcher.stitchImagesToVideo(
+                context = context,
+                sessionDir = sessionDir,
+                frameRate = 30
+            ) { progressLog ->
+                _stitchingStatusMessage.value = progressLog
+            }
+
+            if (result.success) {
+                _stitchingStatusMessage.value = "Recovered video ready (${session.actualFileCount} frames stitched)."
+            } else {
+                _stitchingStatusMessage.value = "Stitching failed: ${result.logs.takeLast(120)}"
+            }
+            repository.refreshSessions()
+        }
+    }
+
+    fun discardRecoveredSession(session: TimelapseRecoveryManager.RecoverableSession) {
+        val context = getApplication<Application>()
+        _interruptedSession.value = null
+        TimelapseRecoveryManager.clearActiveSession(context)
+        viewModelScope.launch {
+            val dir = File(session.folderPath)
+            if (dir.exists()) {
+                dir.deleteRecursively()
+            }
+            repository.refreshSessions()
+        }
     }
 
     fun checkSystemSettings() {
@@ -87,11 +165,11 @@ class TimelapseViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateInterval(seconds: Int) {
-        _config.value = _config.value.copy(intervalSeconds = seconds)
+        _config.value = _config.value.copy(intervalSeconds = seconds.coerceIn(3, 86400))
     }
 
     fun updateDuration(minutes: Int) {
-        _config.value = _config.value.copy(durationMinutes = minutes)
+        _config.value = _config.value.copy(durationMinutes = minutes.coerceIn(1, 1440))
     }
 
     fun updateTitle(title: String) {
@@ -115,6 +193,10 @@ class TimelapseViewModel(application: Application) : AndroidViewModel(applicatio
         _config.value = _config.value.copy(isFlashEnabled = enabled)
     }
 
+    fun updateFocusMode(focusMode: com.example.timelapse.model.TimelapseFocusMode) {
+        _config.value = _config.value.copy(focusMode = focusMode)
+    }
+
     fun toggleBlackoutMode() {
         _isBlackoutMode.value = !_isBlackoutMode.value
     }
@@ -128,7 +210,8 @@ class TimelapseViewModel(application: Application) : AndroidViewModel(applicatio
             durationMinutes = cfg.durationMinutes,
             title = cfg.sessionTitle.ifBlank { "Timelapse Session" },
             lensFacing = cfg.lensFacing,
-            isFlashEnabled = cfg.isFlashEnabled
+            isFlashEnabled = cfg.isFlashEnabled,
+            focusMode = cfg.focusMode
         )
     }
 

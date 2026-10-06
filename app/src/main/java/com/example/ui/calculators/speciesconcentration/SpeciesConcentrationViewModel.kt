@@ -431,6 +431,54 @@ class SpeciesConcentrationViewModel : ViewModel() {
     }
 
     /**
+     * Dynamically constructs the mathematical formula and step label for tape import.
+     */
+    fun getExportFormula(state: SpeciesConcentrationState): Pair<String, String> {
+        fun formatNum(value: Double): String {
+            return if (value == 0.0) "0"
+            else if (value % 1.0 == 0.0 && kotlin.math.abs(value) < 1e9) value.toLong().toString()
+            else {
+                val s = String.format(Locale.US, "%.6g", value)
+                if (s.contains(".") && !s.contains("e", ignoreCase = true)) s.trimEnd('0').trimEnd('.') else s
+            }
+        }
+
+        val concVal = state.targetConcentration.toDoubleOrNull() ?: 100.0
+        val volVal = state.targetVolume.toDoubleOrNull() ?: 500.0
+        val volumeInLiters = volVal * state.volumeUnit.toLiters
+        val targetSpeciesMolarMass = if (state.combinedTargetMolarMass > 0) state.combinedTargetMolarMass else 1.0
+        val targetConcGPerL = state.concentrationUnit.toGramsPerLiter(concVal, targetSpeciesMolarMass)
+        val fraction = if (state.massFraction > 0.0) state.massFraction else 1.0
+
+        val targetFormula = state.formulaInput.trim().ifEmpty { "Species" }
+        val targetElem = state.selectedTargetElementDisplay.ifEmpty { "Target" }
+
+        return if (state.precursorMode == PrecursorMode.Solid) {
+            // Solid Salt: Mass (g) = (TargetConc_g_L * Volume_L) / MassFraction
+            val fConc = formatNum(targetConcGPerL)
+            val fVol = formatNum(volumeInLiters)
+            val fFraction = formatNum(fraction)
+            val formula = "($fConc * $fVol) / $fFraction"
+            val label = "Mass of $targetFormula for [$targetElem] (g)"
+            formula to label
+        } else {
+            // Liquid Stock: Pipette Vol (mL) = (Target Mass (g) * 1000) / Stock Conc (g/L)
+            val stockPercentVal = state.stockConcentrationPercent.toDoubleOrNull() ?: 12.5
+            val stockDensityVal = state.stockDensity.toDoubleOrNull()?.coerceAtLeast(0.01) ?: 1.0
+            val stockCompoundConcGPerL = stockPercentVal * 10.0 * stockDensityVal
+            val speciesGPerL = stockCompoundConcGPerL * fraction
+
+            val fConc = formatNum(targetConcGPerL)
+            val fVol = formatNum(volumeInLiters)
+            val fSpeciesGPerL = formatNum(if (speciesGPerL > 0) speciesGPerL else 1.0)
+
+            val formula = "($fConc * $fVol * 1000) / $fSpeciesGPerL"
+            val label = "Pipette Vol of $targetFormula for [$targetElem] (mL)"
+            formula to label
+        }
+    }
+
+    /**
      * Adaptive Pipette Volume auto-unit scaling:
      * - If volume < 0.001 mL (1 µL): display as nL (multiply by 1,000,000)
      * - If volume < 1 mL: display as µL (multiply by 1,000)

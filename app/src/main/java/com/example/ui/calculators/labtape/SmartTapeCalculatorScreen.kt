@@ -34,29 +34,44 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoMode
+import androidx.compose.material.icons.filled.Biotech
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Scale
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Transform
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -70,11 +85,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.navigation.NavController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,6 +105,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
@@ -107,6 +128,85 @@ private val KeyFnBg = Color(0xFF192330)
 private val KeyNumBg = Color(0xFF222C3A)
 
 /**
+ * Model representing standalone lab tools available in the bottom sheet.
+ */
+data class StandaloneLabTool(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val route: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val testTag: String
+)
+
+val STANDALONE_LAB_TOOLS = listOf(
+    StandaloneLabTool(
+        id = "molarity",
+        title = "Molarity Calculator",
+        subtitle = "Mass / (MW × Vol) → Molarity formula",
+        route = "molarity_calculator?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_molarity"
+    ),
+    StandaloneLabTool(
+        id = "dilution",
+        title = "Solution Dilution (C1V1 = C2V2)",
+        subtitle = "Concentration & volume serial/stock dilution",
+        route = "solution_dilution?importMode=true",
+        icon = Icons.Default.WaterDrop,
+        testTag = "tool_item_dilution"
+    ),
+    StandaloneLabTool(
+        id = "species_conc",
+        title = "Species Concentration",
+        subtitle = "Liquid stock & solid salt preparation",
+        route = "species_concentration?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_species_conc"
+    ),
+    StandaloneLabTool(
+        id = "normality",
+        title = "Normality Calculator",
+        subtitle = "Equivalent weight & n-factor calculation",
+        route = "normality?importMode=true",
+        icon = Icons.Default.Scale,
+        testTag = "tool_item_normality"
+    ),
+    StandaloneLabTool(
+        id = "concentration",
+        title = "Concentration Converter",
+        subtitle = "Convert M, mM, µM, g/L, mg/L, %, ppm",
+        route = "concentration?importMode=true",
+        icon = Icons.Default.Transform,
+        testTag = "tool_item_concentration"
+    ),
+    StandaloneLabTool(
+        id = "salt_dissolution",
+        title = "Salt Formation & Dissolution",
+        subtitle = "Acid/Base counter-ion & neutralizer balance",
+        route = "salt_dissolution?importMode=true",
+        icon = Icons.Default.Grain,
+        testTag = "tool_item_salt_dissolution"
+    ),
+    StandaloneLabTool(
+        id = "universal_stoichiometry",
+        title = "Universal Stoichiometry",
+        subtitle = "Grams, moles, atoms stoichiometric conversion",
+        route = "universal_stoichiometry?importMode=true",
+        icon = Icons.Default.AutoMode,
+        testTag = "tool_item_stoichiometry"
+    ),
+    StandaloneLabTool(
+        id = "molar_mass",
+        title = "Molar Mass Calculator",
+        subtitle = "Formula weight & elemental breakdown",
+        route = "molar_mass?importMode=true",
+        icon = Icons.Default.Calculate,
+        testTag = "tool_item_molar_mass"
+    )
+)
+
+/**
  * 100% Native Jetpack Compose implementation of the Smart Lab Tape Calculator.
  * Eliminates all WebView, HTML, JS, and CORS black screen issues.
  */
@@ -115,9 +215,18 @@ private val KeyNumBg = Color(0xFF222C3A)
 fun SmartTapeCalculatorScreen(
     onBack: () -> Unit,
     tapeId: String? = null,
+    stepLabel: String? = null,
+    formula: String? = null,
+    toolName: String? = null,
+    paramsJson: String? = null,
+    finalResult: String? = null,
+    onNavigateToTool: ((String) -> Unit)? = null,
+    navController: NavController? = null,
+    savedStateHandle: SavedStateHandle? = null,
     viewModel: SmartTapeViewModel = viewModel(
         factory = SmartTapeViewModel.Factory(
-            androidx.compose.ui.platform.LocalContext.current.applicationContext as Application
+            androidx.compose.ui.platform.LocalContext.current.applicationContext as Application,
+            savedStateHandle ?: navController?.currentBackStackEntry?.savedStateHandle
         )
     )
 ) {
@@ -129,16 +238,24 @@ fun SmartTapeCalculatorScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
 
-    // Initialize or load tape according to tapeId
-    LaunchedEffect(tapeId) {
-        if (!tapeId.isNullOrBlank() && tapeId != "new") {
+    var showToolsBottomSheet by remember { mutableStateOf(false) }
+
+    // Initialize or load tape according to tapeId / formula import parameters
+    LaunchedEffect(tapeId, stepLabel, formula) {
+        if (!formula.isNullOrBlank()) {
+            val label = stepLabel ?: toolName ?: "Calculation"
+            viewModel.importFormulaStep(label, formula)
+        } else if (!tapeId.isNullOrBlank() && tapeId != "new" && tapeId != "active") {
             viewModel.loadTapeById(tapeId)
         } else if (tapeId == "new") {
-            viewModel.newSession(notifyUser = false)
+            if (viewModel.uiState.value.steps.isEmpty() && viewModel.uiState.value.currentInput.isEmpty()) {
+                viewModel.newSession(notifyUser = false)
+            }
         }
     }
 
     // Dialog states
+    var showSavedTapesSheet by remember { mutableStateOf(false) }
     var showTitleEditDialog by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showNewSessionConfirmDialog by remember { mutableStateOf(false) }
@@ -177,20 +294,27 @@ fun SmartTapeCalculatorScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "Smart Lab Tape",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = uiState.sessionTitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AccentCyan,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Smart Lab Tape",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = uiState.sessionTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AccentCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -206,7 +330,21 @@ fun SmartTapeCalculatorScreen(
                     }
                 },
                 actions = {
-                    // Save Calculation Tape
+                    var showOverflowMenu by remember { mutableStateOf(false) }
+
+                    // 0. Saved Tapes Archive / History
+                    IconButton(
+                        onClick = { showSavedTapesSheet = true },
+                        modifier = Modifier.testTag("smart_tape_archive_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Folder,
+                            contentDescription = "Saved Tapes Archive",
+                            tint = AccentCyan
+                        )
+                    }
+
+                    // 1. Primary Action: Save Calculation Tape
                     IconButton(
                         onClick = { viewModel.promptSaveTape() },
                         modifier = Modifier.testTag("smart_tape_save_button")
@@ -218,26 +356,7 @@ fun SmartTapeCalculatorScreen(
                         )
                     }
 
-                    IconButton(
-                        onClick = { showTitleEditDialog = true },
-                        modifier = Modifier.testTag("smart_tape_edit_title_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit Title",
-                            tint = TextSecondary
-                        )
-                    }
-                    IconButton(
-                        onClick = { showNewSessionConfirmDialog = true },
-                        modifier = Modifier.testTag("smart_tape_new_session_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "New Session",
-                            tint = TextSecondary
-                        )
-                    }
+                    // 2. Primary Action: Share / Export Tape
                     IconButton(
                         onClick = { viewModel.openExportDialog() },
                         modifier = Modifier.testTag("smart_tape_export_button")
@@ -248,15 +367,76 @@ fun SmartTapeCalculatorScreen(
                             tint = TextSecondary
                         )
                     }
-                    IconButton(
-                        onClick = { showClearConfirmDialog = true },
-                        modifier = Modifier.testTag("smart_tape_clear_all_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Clear All",
-                            tint = DangerColor
-                        )
+
+                    // 3. Overflow 3-dot Menu (DropdownMenu)
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("smart_tape_overflow_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More Options",
+                                tint = TextSecondary
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            modifier = Modifier.background(SurfaceDark)
+                        ) {
+                            // Edit Name
+                            DropdownMenuItem(
+                                text = { Text("Edit Title", color = TextPrimary) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = null,
+                                        tint = TextSecondary
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showTitleEditDialog = true
+                                },
+                                modifier = Modifier.testTag("smart_tape_edit_title_button")
+                            )
+
+                            // Add Item / New Session
+                            DropdownMenuItem(
+                                text = { Text("New Session", color = TextPrimary) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = TextSecondary
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showNewSessionConfirmDialog = true
+                                },
+                                modifier = Modifier.testTag("smart_tape_new_session_button")
+                            )
+
+                            // Delete Tape / Clear All
+                            DropdownMenuItem(
+                                text = { Text("Clear All", color = DangerColor) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = DangerColor
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showClearConfirmDialog = true
+                                },
+                                modifier = Modifier.testTag("smart_tape_clear_all_button")
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -307,11 +487,36 @@ fun SmartTapeCalculatorScreen(
                         }
                     }
                 }
+
+                // Clean Expanding Floating Action Button (FAB) for Standalone Chemistry Tools
+                ExtendedFloatingActionButton(
+                    onClick = { showToolsBottomSheet = true },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Science,
+                            contentDescription = null,
+                            tint = BgDark
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Lab Tools",
+                            fontWeight = FontWeight.Bold,
+                            color = BgDark
+                        )
+                    },
+                    containerColor = AccentCyan,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                        .testTag("smart_tape_fab_tools")
+                )
             }
 
             // Bottom Docked Panel: Active Formula Bar & Scientific Keypad
             BottomDockedKeypadPanel(
                 uiState = uiState,
+                onOpenTools = { showToolsBottomSheet = true },
                 onTokenClick = { viewModel.appendToken(it) },
                 onBackspaceClick = { viewModel.backspace() },
                 onClearClick = { viewModel.clearInput() },
@@ -320,12 +525,7 @@ fun SmartTapeCalculatorScreen(
                 onToggleKeypad = { viewModel.toggleKeypad() },
                 onUnitPickerClick = { viewModel.openUnitPicker() },
                 onConstantsPickerClick = { viewModel.openConstantsPicker() },
-                onAnsClick = {
-                    val prevVar = if (uiState.steps.isNotEmpty()) {
-                        "R${uiState.steps.size}"
-                    } else "R1"
-                    viewModel.appendToken(prevVar)
-                },
+                onAnsClick = { viewModel.handleKeypadAns() },
                 onCancelEdit = { viewModel.cancelEditing() }
             )
         }
@@ -334,6 +534,25 @@ fun SmartTapeCalculatorScreen(
     // =========================================================================
     // Dialogs
     // =========================================================================
+
+    // Standalone Chemistry Tools Modal Bottom Sheet
+    if (showToolsBottomSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showToolsBottomSheet = false },
+            containerColor = SurfaceDark,
+            tonalElevation = 16.dp,
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(color = TextSecondary.copy(alpha = 0.5f))
+            }
+        ) {
+            LabToolsBottomSheetContent(
+                onSelectTool = { route ->
+                    showToolsBottomSheet = false
+                    onNavigateToTool?.invoke(route)
+                }
+            )
+        }
+    }
 
     // Unit Picker Dialog
     if (uiState.showUnitPicker) {
@@ -547,10 +766,27 @@ fun SmartTapeCalculatorScreen(
             containerColor = SurfaceDark
         )
     }
+
+    // Saved Tapes Archive Panel
+    if (showSavedTapesSheet) {
+        SavedTapesPanel(
+            savedTapes = savedTapes,
+            searchQuery = savedTapesSearchQuery,
+            onSearchQueryChange = { viewModel.setSavedTapesSearchQuery(it) },
+            onLoadTape = { tape ->
+                viewModel.loadSavedTape(tape)
+                showSavedTapesSheet = false
+            },
+            onDeleteTape = { id -> viewModel.deleteSavedTape(id) },
+            onDismiss = { showSavedTapesSheet = false }
+        )
+    }
 }
 
 /**
- * Individual Calculation Step Card in the Tape.
+ * Calculation Step Card in the Tape.
+ * Rendered as a standard, editable math formula row with variable badge, title,
+ * expression, and evaluated result.
  */
 @Composable
 private fun TapeStepCard(
@@ -605,10 +841,16 @@ private fun TapeStepCard(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                // Step Title
+                // Step Title: R{N} | <Tool>
+                val titleText = if (step.title.isNotEmpty()) {
+                    if (step.title.startsWith(step.variableName)) step.title else "${step.variableName} | ${step.title}"
+                } else {
+                    "Step ${step.variableName}"
+                }
                 Text(
-                    text = if (step.title.isNotEmpty()) step.title else "Step ${step.variableName}",
+                    text = titleText,
                     style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (step.title.isNotEmpty()) TextPrimary else TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -713,6 +955,7 @@ private fun TapeStepCard(
 @Composable
 private fun BottomDockedKeypadPanel(
     uiState: SmartTapeUiState,
+    onOpenTools: () -> Unit,
     onTokenClick: (String) -> Unit,
     onBackspaceClick: () -> Unit,
     onClearClick: () -> Unit,
@@ -747,15 +990,32 @@ private fun BottomDockedKeypadPanel(
                         .background(if (isEditing) Color(0xFFFECA57) else AccentCyan)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
+                    val badgeText = if (isEditing) "Edit R${uiState.activeStepIndex!! + 1}" else "R${uiState.steps.size + 1}"
                     Text(
-                        text = if (isEditing) "Edit R${uiState.activeStepIndex!! + 1}" else "R${uiState.steps.size + 1}",
+                        text = badgeText,
                         color = BgDark,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp
                     )
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Dedicated Tools Button in Formula Bar
+                IconButton(
+                    onClick = onOpenTools,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("smart_tape_tools_icon_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Science,
+                        contentDescription = "Open Standalone Tools",
+                        tint = AccentCyan
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
 
                 // Formula input display
                 Box(
@@ -763,8 +1023,9 @@ private fun BottomDockedKeypadPanel(
                         .weight(1f)
                         .horizontalScroll(rememberScrollState(Int.MAX_VALUE))
                 ) {
+                    val displayText = if (uiState.currentInput.isNotEmpty()) uiState.currentInput else "Enter formula..."
                     Text(
-                        text = if (uiState.currentInput.isNotEmpty()) uiState.currentInput else "Enter formula...",
+                        text = displayText,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Medium,
@@ -1248,4 +1509,110 @@ private fun ExportTapeDialog(
         },
         containerColor = SurfaceDark
     )
+}
+
+/**
+ * Clean ModalBottomSheet content displaying standalone chemistry tools and calculators.
+ */
+@Composable
+private fun LabToolsBottomSheetContent(
+    onSelectTool: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .testTag("lab_tools_bottom_sheet")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(bottom = 12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Science,
+                contentDescription = null,
+                tint = AccentCyan,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "Chemistry Tools & Calculators",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Calculate in standalone tool and import formula directly to Tape",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        }
+
+        HorizontalDivider(color = Color(0x1FFFFFFF), modifier = Modifier.padding(bottom = 12.dp))
+
+        androidx.compose.foundation.lazy.LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 32.dp)
+        ) {
+            items(STANDALONE_LAB_TOOLS.size) { index ->
+                val tool = STANDALONE_LAB_TOOLS[index]
+                Surface(
+                    onClick = { onSelectTool(tool.route) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = CardBgDark,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x22FFFFFF)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(tool.testTag)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(AccentCyanDim),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = tool.icon,
+                                contentDescription = null,
+                                tint = AccentCyan,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tool.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = tool.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        }
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

@@ -15,7 +15,9 @@ data class CalculationStep(
     val resultFormatted: String = "",
     val unit: String = "none",
     val isValid: Boolean = true,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val toolMetadata: Map<String, String>? = null,
+    val importedToolName: String? = null
 )
 
 /**
@@ -30,7 +32,9 @@ fun TapeStep.toCalculationStep(): CalculationStep = CalculationStep(
     resultFormatted = this.resultFormatted,
     unit = this.unit,
     isValid = this.isValid,
-    errorMessage = this.errorMessage
+    errorMessage = this.errorMessage,
+    toolMetadata = this.toolMetadata,
+    importedToolName = this.importedToolName
 )
 
 fun CalculationStep.toTapeStep(): TapeStep = TapeStep(
@@ -42,5 +46,7 @@ fun CalculationStep.toTapeStep(): TapeStep = TapeStep(
     resultFormatted = this.resultFormatted,
     unit = this.unit,
     isValid = this.isValid,
-    errorMessage = this.errorMessage
+    errorMessage = this.errorMessage,
+    toolMetadata = this.toolMetadata,
+    importedToolName = this.importedToolName
 )

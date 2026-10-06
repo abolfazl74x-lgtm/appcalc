@@ -61,6 +61,9 @@ fun ColorDifferenceScreen(
     val refState by viewModel.referenceState.collectAsStateWithLifecycle()
     val sampleState by viewModel.sampleState.collectAsStateWithLifecycle()
     val deltaEResult by viewModel.deltaEResult.collectAsStateWithLifecycle()
+    val rgbDiff by viewModel.rgbDifference.collectAsStateWithLifecycle()
+    val hsvDiff by viewModel.hsvDifference.collectAsStateWithLifecycle()
+    val cmykDiff by viewModel.cmykDifference.collectAsStateWithLifecycle()
     val measurements by viewModel.savedMeasurements.collectAsStateWithLifecycle()
 
     var showPresetDialog by remember { mutableStateOf(false) }
@@ -231,10 +234,15 @@ fun ColorDifferenceScreen(
                 )
             }
 
-            // 4. Calculated ΔE Result Card
+            // 4. Calculated ΔE Result Card with Category Breakdown (LAB, RGB, HSV, CMYK)
             item {
                 DeltaEResultCard(
-                    result = deltaEResult
+                    result = deltaEResult,
+                    rgbDiff = rgbDiff,
+                    hsvDiff = hsvDiff,
+                    cmykDiff = cmykDiff,
+                    refSlot = refState,
+                    sampleSlot = sampleState
                 )
             }
 
@@ -653,9 +661,21 @@ private fun SplitComparisonBanner(
     }
 }
 
+private enum class DeltaCategory(val displayName: String, val testTag: String) {
+    LAB("LAB", "diff_tab_lab"),
+    RGB("RGB", "diff_tab_rgb"),
+    HSV("HSV", "diff_tab_hsv"),
+    CMYK("CMYK", "diff_tab_cmyk")
+}
+
 @Composable
 private fun DeltaEResultCard(
-    result: ColorDifferenceMath.DeltaEResult
+    result: ColorDifferenceMath.DeltaEResult,
+    rgbDiff: ColorDifferenceMath.RgbChannelDifference,
+    hsvDiff: ColorDifferenceMath.HsvChannelDifference,
+    cmykDiff: ColorDifferenceMath.CmykChannelDifference,
+    refSlot: ColorSlotState,
+    sampleSlot: ColorSlotState
 ) {
     val toleranceColor = when (result.toleranceLevel) {
         ColorDifferenceMath.ToleranceLevel.EXCELLENT -> Color(0xFF2E7D32)
@@ -664,6 +684,8 @@ private fun DeltaEResultCard(
         ColorDifferenceMath.ToleranceLevel.NOTICEABLE -> Color(0xFFE65100)
         ColorDifferenceMath.ToleranceLevel.SIGNIFICANT -> Color(0xFFC62828)
     }
+
+    var selectedCategory by remember { mutableStateOf(DeltaCategory.LAB) }
 
     Card(
         modifier = Modifier
@@ -722,46 +744,268 @@ private fun DeltaEResultCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+            // Categories Selector: [ LAB ] | [ RGB ] | [ HSV ] | [ CMYK ]
+            ScrollableTabRow(
+                selectedTabIndex = selectedCategory.ordinal,
+                edgePadding = 4.dp,
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                contentColor = MaterialTheme.colorScheme.primary,
+                divider = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                    .testTag("color_difference_tab_row")
             ) {
-                DeltaMetricChip(
-                    label = "ΔL* (Lightness)",
-                    value = String.format(Locale.US, "%+.2f", result.deltaL),
-                    sub = if (result.deltaL > 0) "Lighter" else if (result.deltaL < 0) "Darker" else "Identical"
-                )
-                DeltaMetricChip(
-                    label = "Δa* (Red/Green)",
-                    value = String.format(Locale.US, "%+.2f", result.deltaA),
-                    sub = if (result.deltaA > 0) "Redder" else if (result.deltaA < 0) "Greener" else "Identical"
-                )
-                DeltaMetricChip(
-                    label = "Δb* (Yellow/Blue)",
-                    value = String.format(Locale.US, "%+.2f", result.deltaB),
-                    sub = if (result.deltaB > 0) "Yellower" else if (result.deltaB < 0) "Bluer" else "Identical"
-                )
+                DeltaCategory.entries.forEach { category ->
+                    Tab(
+                        selected = selectedCategory == category,
+                        onClick = { selectedCategory = category },
+                        text = {
+                            Text(
+                                text = category.displayName,
+                                fontWeight = if (selectedCategory == category) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp
+                            )
+                        },
+                        modifier = Modifier.testTag(category.testTag)
+                    )
+                }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                DeltaMetricChip(
-                    label = "ΔC* (Chroma)",
-                    value = String.format(Locale.US, "%+.2f", result.deltaC),
-                    sub = if (result.deltaC > 0) "More Vivid" else "More Muted"
-                )
-                DeltaMetricChip(
-                    label = "ΔH* (Metric Hue)",
-                    value = String.format(Locale.US, "%.2f", result.deltaH),
-                    sub = "Hue divergence"
-                )
-                DeltaMetricChip(
-                    label = "Formula",
-                    value = "CIE 1976",
-                    sub = "Standard LAB"
-                )
+            // Category Delta Grid
+            when (selectedCategory) {
+                DeltaCategory.LAB -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeltaMetricChip(
+                                label = "ΔL* (Lightness)",
+                                value = String.format(Locale.US, "%+.2f", result.deltaL),
+                                sub = if (result.deltaL > 0) "Lighter" else if (result.deltaL < 0) "Darker" else "Identical",
+                                detail = "Ref: ${String.format(Locale.US, "%.1f", refSlot.lab.first)} → ${String.format(Locale.US, "%.1f", sampleSlot.lab.first)}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "Δa* (Red/Green)",
+                                value = String.format(Locale.US, "%+.2f", result.deltaA),
+                                sub = if (result.deltaA > 0) "Redder" else if (result.deltaA < 0) "Greener" else "Identical",
+                                detail = "Ref: ${String.format(Locale.US, "%+.1f", refSlot.lab.second)} → ${String.format(Locale.US, "%+.1f", sampleSlot.lab.second)}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "Δb* (Yellow/Blue)",
+                                value = String.format(Locale.US, "%+.2f", result.deltaB),
+                                sub = if (result.deltaB > 0) "Yellower" else if (result.deltaB < 0) "Bluer" else "Identical",
+                                detail = "Ref: ${String.format(Locale.US, "%+.1f", refSlot.lab.third)} → ${String.format(Locale.US, "%+.1f", sampleSlot.lab.third)}",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeltaMetricChip(
+                                label = "ΔC* (Chroma)",
+                                value = String.format(Locale.US, "%+.2f", result.deltaC),
+                                sub = if (result.deltaC > 0) "More Vivid" else if (result.deltaC < 0) "More Muted" else "Identical",
+                                detail = "Chroma divergence",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "ΔH* (Metric Hue)",
+                                value = String.format(Locale.US, "%.2f", result.deltaH),
+                                sub = "Hue divergence",
+                                detail = "Arc distance",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "Formula",
+                                value = "CIE 1976",
+                                sub = "Standard LAB",
+                                detail = "D65 Illuminant",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                DeltaCategory.RGB -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeltaMetricChip(
+                                label = "ΔR (Red Channel)",
+                                value = String.format(Locale.US, "%+d", rgbDiff.deltaR),
+                                sub = rgbDiff.helperTextR,
+                                detail = "Ref: ${rgbDiff.refR} → ${rgbDiff.testR}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "ΔG (Green Channel)",
+                                value = String.format(Locale.US, "%+d", rgbDiff.deltaG),
+                                sub = rgbDiff.helperTextG,
+                                detail = "Ref: ${rgbDiff.refG} → ${rgbDiff.testG}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "ΔB (Blue Channel)",
+                                value = String.format(Locale.US, "%+d", rgbDiff.deltaB),
+                                sub = rgbDiff.helperTextB,
+                                detail = "Ref: ${rgbDiff.refB} → ${rgbDiff.testB}",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeltaMetricChip(
+                                label = "sRGB Distance (ΔE_rgb)",
+                                value = String.format(Locale.US, "%.1f", rgbDiff.euclideanDistance),
+                                sub = "Euclidean 3D Vector",
+                                detail = "√(ΔR² + ΔG² + ΔB²)",
+                                modifier = Modifier.weight(1.3f)
+                            )
+                            DeltaMetricChip(
+                                label = "Sample Comparison",
+                                value = "${refSlot.hex} vs ${sampleSlot.hex}",
+                                sub = "Hexadecimal sRGB",
+                                detail = "Raw 24-bit codes",
+                                modifier = Modifier.weight(1.7f)
+                            )
+                        }
+                    }
+                }
+
+                DeltaCategory.HSV -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeltaMetricChip(
+                                label = "ΔH (Hue)",
+                                value = String.format(Locale.US, "%+.1f°", hsvDiff.deltaH),
+                                sub = hsvDiff.helperTextH,
+                                detail = "${String.format(Locale.US, "%.0f°", hsvDiff.refH)} → ${String.format(Locale.US, "%.0f°", hsvDiff.testH)}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "ΔS (Saturation)",
+                                value = String.format(Locale.US, "%+.1f%%", hsvDiff.deltaS),
+                                sub = hsvDiff.helperTextS,
+                                detail = "${String.format(Locale.US, "%.0f%%", hsvDiff.refS)} → ${String.format(Locale.US, "%.0f%%", hsvDiff.testS)}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "ΔV (Brightness)",
+                                value = String.format(Locale.US, "%+.1f%%", hsvDiff.deltaV),
+                                sub = hsvDiff.helperTextV,
+                                detail = "${String.format(Locale.US, "%.0f%%", hsvDiff.refV)} → ${String.format(Locale.US, "%.0f%%", hsvDiff.testV)}",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Color Wheel Geometry:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 9.5.sp
+                                )
+                                Text(
+                                    text = "ΔH calculates the shortest circular arc along the 360° color wheel (-180° to +180°).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 9.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                DeltaCategory.CMYK -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeltaMetricChip(
+                                label = "ΔC (Cyan)",
+                                value = String.format(Locale.US, "%+d%%", cmykDiff.deltaC),
+                                sub = cmykDiff.helperTextC,
+                                detail = "${cmykDiff.refC}% → ${cmykDiff.testC}%",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "ΔM (Magenta)",
+                                value = String.format(Locale.US, "%+d%%", cmykDiff.deltaM),
+                                sub = cmykDiff.helperTextM,
+                                detail = "${cmykDiff.refM}% → ${cmykDiff.testM}%",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "ΔY (Yellow)",
+                                value = String.format(Locale.US, "%+d%%", cmykDiff.deltaY),
+                                sub = cmykDiff.helperTextY,
+                                detail = "${cmykDiff.refY}% → ${cmykDiff.testY}%",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeltaMetricChip(
+                                label = "ΔK (Black)",
+                                value = String.format(Locale.US, "%+d%%", cmykDiff.deltaK),
+                                sub = cmykDiff.helperTextK,
+                                detail = "${cmykDiff.refK}% → ${cmykDiff.testK}%",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Print Subtractive Separation:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 9.5.sp
+                                )
+                                Text(
+                                    text = "Cyan, Magenta, Yellow, Key/Black ink process separation differences.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 9.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -936,26 +1180,53 @@ private fun SavedMeasurementCardItem(
 }
 
 @Composable
-private fun DeltaMetricChip(label: String, value: String, sub: String) {
-    Column {
+private fun DeltaMetricChip(
+    label: String,
+    value: String,
+    sub: String,
+    detail: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp
+            fontSize = 9.5.sp,
+            maxLines = 1
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
         )
         Text(
             text = sub,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
-            fontSize = 9.sp
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 9.sp,
+            maxLines = 1
         )
+        if (detail != null) {
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 8.sp,
+                maxLines = 1
+            )
+        }
     }
 }
 

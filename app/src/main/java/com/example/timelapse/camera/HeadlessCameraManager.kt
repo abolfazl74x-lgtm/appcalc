@@ -37,14 +37,15 @@ class HeadlessCameraManager(private val context: Context) {
         lifecycleOwner: LifecycleOwner,
         lensFacing: Int = CameraSelector.LENS_FACING_BACK,
         outputFile: File,
-        isFlashEnabled: Boolean = false
+        isFlashEnabled: Boolean = false,
+        focusMode: com.example.timelapse.model.TimelapseFocusMode = com.example.timelapse.model.TimelapseFocusMode.AUTO
     ): Result<File> = withContext(Dispatchers.Main) {
         var cameraProvider: ProcessCameraProvider? = null
         var camera: Camera? = null
         var torchTurnedOn = false
 
         try {
-            Log.d(TAG, "Initializing headless CameraX for capture (Flash/Torch: $isFlashEnabled)...")
+            Log.d(TAG, "Initializing headless CameraX for capture (Flash: $isFlashEnabled, Focus: $focusMode)...")
             cameraProvider = getCameraProvider()
             activeCameraProvider = cameraProvider
 
@@ -71,6 +72,13 @@ class HeadlessCameraManager(private val context: Context) {
             camera = cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, imageCapture)
             activeCamera = camera
 
+            // Apply Focus Mode (Macro, Infinity, Auto) via Camera2Interop
+            CameraFocusHelper.applyFocusMode(
+                cameraControl = camera.cameraControl,
+                cameraInfo = camera.cameraInfo,
+                focusMode = focusMode
+            )
+
             // 1. Torch control: turn on torch if requested and supported
             val hasFlashUnit = camera.cameraInfo.hasFlashUnit()
             if (isFlashEnabled && hasFlashUnit) {
@@ -85,6 +93,9 @@ class HeadlessCameraManager(private val context: Context) {
                 }
             } else if (isFlashEnabled && !hasFlashUnit) {
                 Log.w(TAG, "Flash/Torch requested, but selected camera lens does not have a flash unit.")
+            } else if (focusMode != com.example.timelapse.model.TimelapseFocusMode.AUTO) {
+                // Allow focus actuators 250ms to settle to macro/infinity distance
+                delay(250L)
             }
 
             // Ensure destination directory exists

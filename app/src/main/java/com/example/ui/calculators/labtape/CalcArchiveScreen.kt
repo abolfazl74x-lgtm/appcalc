@@ -460,3 +460,26 @@ fun CalcArchiveItemCard(
         }
     }
 }
+
+/**
+ * SavedLabCalculationsArchiveScreen provides the exact composable referenced in specifications.
+ */
+@Composable
+fun SavedLabCalculationsArchiveScreen(
+    onBack: () -> Unit,
+    onNewTape: () -> Unit,
+    onOpenTape: (String) -> Unit,
+    viewModel: SmartTapeViewModel = viewModel(
+        factory = SmartTapeViewModel.Factory(
+            LocalContext.current.applicationContext as Application
+        )
+    )
+) {
+    CalcArchiveScreen(
+        onBack = onBack,
+        onNewTape = onNewTape,
+        onOpenTape = onOpenTape,
+        viewModel = viewModel
+    )
+}
+

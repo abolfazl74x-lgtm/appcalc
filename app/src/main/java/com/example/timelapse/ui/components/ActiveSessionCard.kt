@@ -87,7 +87,7 @@ fun ActiveSessionCard(
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
-                    text = "Every ${session.intervalSeconds}s • ${if (session.isFlashEnabled) "Torch ON" else "Torch OFF"}",
+                    text = "Every ${session.intervalSeconds}s • ${session.focusMode.displayName.substringBefore(" ")} • ${if (session.isFlashEnabled) "Torch ON" else "Torch OFF"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (session.isFlashEnabled) AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant
                 )

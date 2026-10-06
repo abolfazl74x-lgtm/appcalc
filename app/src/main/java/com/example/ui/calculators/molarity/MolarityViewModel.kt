@@ -78,6 +78,47 @@ class MolarityViewModel : ViewModel() {
             String.format("%.4f", value).trimEnd('0').trimEnd('.')
         }
     }
+
+    /**
+     * Dynamically constructs the mathematical formula and step label based on
+     * which field in the omni-directional calculator was calculated/targeted.
+     */
+    fun getExportFormula(uiState: MolarityUiState): Pair<String, String> {
+        fun toBase(rawText: String, multiplier: Double, defaultVal: Double): String {
+            val num = rawText.toDoubleOrNull() ?: defaultVal
+            val baseVal = num * multiplier
+            return if (baseVal == 0.0) "0"
+            else if (baseVal % 1.0 == 0.0 && kotlin.math.abs(baseVal) < 1e9) baseVal.toLong().toString()
+            else {
+                val s = String.format(java.util.Locale.US, "%.6g", baseVal)
+                if (s.contains(".") && !s.contains("e", ignoreCase = true)) s.trimEnd('0').trimEnd('.') else s
+            }
+        }
+
+        val massVal = toBase(uiState.mass.text, uiState.massUnit.multiplier, 1.0)
+        val mwVal = toBase(uiState.mw.text, uiState.mwUnit.multiplier, 177.0)
+        val volVal = toBase(uiState.volume.text, uiState.volUnit.multiplier, 1.0)
+        val molVal = toBase(uiState.molarity.text, uiState.molarityUnit.multiplier, 1.0)
+
+        return when {
+            uiState.mass.isCalculated -> {
+                "$molVal * $mwVal * $volVal" to "Mass (g)"
+            }
+            uiState.volume.isCalculated -> {
+                "$massVal / ($mwVal * $molVal)" to "Volume (L)"
+            }
+            uiState.mw.isCalculated -> {
+                "$massVal / ($molVal * $volVal)" to "Molar Mass (g/mol)"
+            }
+            uiState.conc.isCalculated && !uiState.molarity.isCalculated -> {
+                "$massVal / $volVal" to "Concentration"
+            }
+            else -> {
+                // Target is Molarity (or fallback)
+                "$massVal / ($mwVal * $volVal)" to "Molarity (M)"
+            }
+        }
+    }
 }
 
 data class MolarityInput(

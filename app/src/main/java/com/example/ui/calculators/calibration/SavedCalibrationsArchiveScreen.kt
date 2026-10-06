@@ -58,6 +58,19 @@ fun SavedCalibrationsArchiveScreen(
     var searchQuery by remember { mutableStateOf("") }
     var sessionToDelete by remember { mutableStateOf<CalibrationSession?>(null) }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshSavedSessions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     val dateFormat = remember {
         SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())
     }

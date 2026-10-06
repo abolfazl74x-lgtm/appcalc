@@ -63,7 +63,6 @@ fun CalibrationScreen(
     var showTheorySheet by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showLoadDialog by remember { mutableStateOf(false) }
-    var showArchiveScreen by remember { mutableStateOf(false) }
     var saveNameInput by remember { mutableStateOf("") }
 
     val favorites by dashboardViewModel.favorites.collectAsStateWithLifecycle()
@@ -73,24 +72,8 @@ fun CalibrationScreen(
         if (onNavigateToArchive != null) {
             onNavigateToArchive()
         } else {
-            showArchiveScreen = true
+            onBack()
         }
-    }
-
-    if (showArchiveScreen) {
-        SavedCalibrationsArchiveScreen(
-            viewModel = viewModel,
-            onBack = { showArchiveScreen = false },
-            onLoadSession = { session ->
-                viewModel.loadSession(session)
-                showArchiveScreen = false
-            },
-            onNewCalibration = {
-                viewModel.resetToNewCalibration()
-                showArchiveScreen = false
-            }
-        )
-        return
     }
 
     Scaffold(
@@ -115,21 +98,6 @@ fun CalibrationScreen(
                         modifier = Modifier.testTag("action_save_curve")
                     ) {
                         Icon(Icons.Default.BookmarkAdd, contentDescription = "Save Curve")
-                    }
-                    // Saved Curves Archive action
-                    IconButton(
-                        onClick = openArchive,
-                        modifier = Modifier.testTag("action_load_curve")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (savedSessions.isNotEmpty()) {
-                                    Badge { Text("${savedSessions.size}") }
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Default.Bookmarks, contentDescription = "Saved Curves Archive")
-                        }
                     }
                     IconButton(onClick = { showTheorySheet = true }) {
                         Icon(Icons.Outlined.Info, contentDescription = "Theory")
