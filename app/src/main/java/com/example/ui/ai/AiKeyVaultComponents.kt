@@ -385,7 +385,28 @@ fun AiKeyVaultContent(
                         ) {
                             currentProvider.supportedModels.forEach { modelName ->
                                 DropdownMenuItem(
-                                    text = { Text(modelName) },
+                                    text = {
+                                        Column {
+                                            Text(modelName, fontWeight = FontWeight.SemiBold)
+                                            val hint = when (modelName) {
+                                                "gemini-flash-latest" -> "⚡ Stable & High Capacity (15 RPM Free Tier Recommended)"
+                                                "gemini-3.1-flash-lite-preview" -> "🚀 Ultra-Fast • Low Latency & High Availability"
+                                                "gemini-3.5-flash" -> "🧠 Frontier Reasoning (Subject to High Server Demand)"
+                                                "gemini-3.1-pro-preview" -> "🔬 Complex STEM & Deep Reasoning"
+                                                "gpt-4o-mini" -> "⚡ Fast & Cost-Effective"
+                                                "o3-mini" -> "🔬 Advanced Math & Reasoning"
+                                                else -> null
+                                            }
+                                            if (hint != null) {
+                                                Text(
+                                                    hint,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                    },
                                     onClick = {
                                         viewModel.onModelSelected(modelName)
                                         modelDropdownExpanded = false

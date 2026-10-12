@@ -150,13 +150,16 @@ class AiCopilotViewModel(application: Application) : AndroidViewModel(applicatio
         voicePipelineJob?.cancel()
         voicePipelineJob = viewModelScope.launch {
             // 1. AI Speech-to-Text (STT) for Input
-            val openAiKey = vault.getApiKey(AiProviderId.OPENAI).ifBlank {
-                vault.getApiKey(AiProviderId.GEMINI)
+            val activeProvider = vault.activeProvider.value
+            val sttKey = when {
+                activeProvider == AiProviderId.GEMINI -> vault.getApiKey(AiProviderId.GEMINI)
+                vault.getApiKey(AiProviderId.OPENAI).isNotBlank() -> vault.getApiKey(AiProviderId.OPENAI)
+                else -> vault.getApiKey(activeProvider)
             }
 
             val sttResult = cloudSttService.transcribeAudio(
                 audioFile = audioFile,
-                apiKey = openAiKey,
+                apiKey = sttKey,
                 sttEndpointUrl = _uiState.value.sttEndpointUrl,
                 language = "fa"
             )
@@ -184,6 +187,7 @@ class AiCopilotViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             // 2. LLM System Prompting for Voice Responses (strict conciseness without markdown)
+            delay(350) // Space calls to avoid hitting sub-second burst rate limit on free tier
             val llmResponse = engine.generateVoiceAssistantResponse(transcribedText)
             _uiState.update {
                 it.copy(
@@ -192,7 +196,14 @@ class AiCopilotViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             if (llmResponse.isError || llmResponse.text.isBlank()) {
-                _uiState.update { it.copy(voiceAssistantState = VoiceAssistantState.IDLE) }
+                _uiState.update {
+                    it.copy(
+                        voiceAssistantState = VoiceAssistantState.IDLE,
+                        toastMessage = if (llmResponse.text.contains("high server demand", ignoreCase = true) || llmResponse.text.contains("quota", ignoreCase = true)) {
+                            "سرور جمینای با تقاضای بالا روبرو شد. چند ثانیه بعد مجددا تلاش کنید."
+                        } else null
+                    )
+                }
                 return@launch
             }
 

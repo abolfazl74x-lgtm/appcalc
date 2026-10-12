@@ -1,6 +1,6 @@
 {
-  "name": "Lab Calculator",
-  "description": "App for chemists to perform routine laboratory calculations quickly and puzzle out synthesis lab flows.",
+  "name": "Lab Materials",
+  "description": "Lab chemical inventory and calculator with offline Room storage and PubChem CAS auto-fill",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

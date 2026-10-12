@@ -29,10 +29,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.navigation.NavController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
@@ -81,10 +85,25 @@ import java.io.File
 fun LabNotebookScreen(
     noteId: Int = -1,
     viewModel: LabNotebookViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    navController: NavController? = null,
+    onNavigateToReferenceCenter: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     LaunchedEffect(noteId) { viewModel.loadNote(noteId) }
+
+    // Observe savedStateHandle for citation result returned from Reference Center
+    val selectedCitation by navController?.currentBackStackEntry
+        ?.savedStateHandle
+        ?.getStateFlow<String?>("selectedCitation", null)
+        ?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
+
+    LaunchedEffect(selectedCitation) {
+        val citation = selectedCitation ?: return@LaunchedEffect
+        viewModel.insertCitation(citation)
+        Toast.makeText(context, "Citation inserted: $citation", Toast.LENGTH_SHORT).show()
+        navController?.currentBackStackEntry?.savedStateHandle?.remove<String>("selectedCitation")
+    }
 
     val title by viewModel.title.collectAsStateWithLifecycle()
     val noteTimestamp by viewModel.noteTimestamp.collectAsStateWithLifecycle()
@@ -232,6 +251,24 @@ fun LabNotebookScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            if (isDirty) {
+                                showSaveConfirmDialog = true
+                            } else {
+                                if (navController != null) {
+                                    navController.navigate("dashboard") {
+                                        popUpTo("dashboard") { inclusive = false }
+                                    }
+                                } else {
+                                    onBack()
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("note_dashboard_quick_access")
+                    ) {
+                        Icon(Icons.Default.Home, contentDescription = "Main Dashboard", tint = PrimaryPurple)
+                    }
                     IconButton(onClick = { viewModel.deleteCurrentNote { onBack() } }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete Note", tint = Color.Red)
                     }
@@ -302,6 +339,24 @@ fun LabNotebookScreen(
                         )
                     }) {
                         Icon(Icons.Default.Image, contentDescription = "Choose from Gallery", tint = PrimaryPurple)
+                    }
+
+                    // Insert Reference from Reference Center
+                    IconButton(
+                        onClick = {
+                            if (onNavigateToReferenceCenter != null) {
+                                onNavigateToReferenceCenter()
+                            } else {
+                                navController?.navigate("reference_center?selectionMode=true")
+                            }
+                        },
+                        modifier = Modifier.testTag("btn_insert_reference")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = "Insert Reference",
+                            tint = PrimaryPurple
+                        )
                     }
 
                     if (recordingState == RecordingState.RECORDING) {
@@ -699,11 +754,15 @@ fun formatTimestamp(isoString: String?): String {
 fun NoteEditorScreen(
     noteId: Int = -1,
     viewModel: LabNotebookViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    navController: NavController? = null,
+    onNavigateToReferenceCenter: (() -> Unit)? = null
 ) {
     LabNotebookScreen(
         noteId = noteId,
         viewModel = viewModel,
-        onBack = onBack
+        onBack = onBack,
+        navController = navController,
+        onNavigateToReferenceCenter = onNavigateToReferenceCenter
     )
 }

@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.dashboard.DashboardViewModel
+import androidx.navigation.NavController
+import androidx.compose.material.icons.filled.ReceiptLong
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,7 +46,10 @@ import kotlinx.coroutines.launch
 fun UniversalStoichiometryScreen(
     viewModel: UniversalStoichiometryViewModel,
     dashboardViewModel: DashboardViewModel? = null,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    importMode: Boolean = false,
+    navController: NavController? = null,
+    onSendToTape: ((stepLabel: String, formula: String) -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -57,6 +62,23 @@ fun UniversalStoichiometryScreen(
 
     val favorites = dashboardViewModel?.favorites?.collectAsStateWithLifecycle()?.value ?: emptySet()
     val isFavorite = favorites.contains("universal_stoichiometry")
+
+    val sendToTapeAction = {
+        val formula = when {
+            state.molesText.isNotBlank() && state.molesText.toDoubleOrNull() != null -> state.molesText
+            state.massText.isNotBlank() && state.massText.toDoubleOrNull() != null -> state.massText
+            state.gasVolumeText.isNotBlank() && state.gasVolumeText.toDoubleOrNull() != null -> state.gasVolumeText
+            else -> "1"
+        }
+        val label = if (state.molesText.isNotBlank()) "Stoichiometry (Moles: ${state.molesText})" else "Stoichiometry (Mass: ${state.massText} g)"
+        if (navController?.previousBackStackEntry != null) {
+            navController.previousBackStackEntry?.savedStateHandle?.set("importedFormula", formula)
+            navController.previousBackStackEntry?.savedStateHandle?.set("importedLabel", label)
+            navController.popBackStack()
+        } else if (onSendToTape != null) {
+            onSendToTape.invoke(label, formula)
+        }
+    }
 
     fun copyWithFeedback(text: String, label: String = "Value") {
         clipboardManager.setText(AnnotatedString(text))
@@ -71,7 +93,7 @@ fun UniversalStoichiometryScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Universal Stoichiometry",
+                            text = if (importMode) "Stoichiometry (Tape Mode)" else "Universal Stoichiometry",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -88,6 +110,18 @@ fun UniversalStoichiometryScreen(
                     }
                 },
                 actions = {
+                    if (importMode || onSendToTape != null) {
+                        IconButton(
+                            onClick = { sendToTapeAction() },
+                            modifier = Modifier.testTag(if (importMode) "action_return_to_tape" else "action_send_to_tape")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ReceiptLong,
+                                contentDescription = if (importMode) "Calculate & Return to Tape" else "Send to Tape",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -136,6 +170,22 @@ fun UniversalStoichiometryScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
         ) {
+            if (importMode || onSendToTape != null) {
+                item {
+                    Button(
+                        onClick = { sendToTapeAction() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(if (importMode) "calculate_and_return_to_tape_button" else "button_send_to_tape"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.ReceiptLong, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (importMode) "Calculate & Return to Tape" else "Send Context to Smart Lab Tape")
+                    }
+                }
+            }
+
             // 1. Substance / Formula Header Card
             item {
                 SubstanceHeaderCard(

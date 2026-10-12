@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlin.math.roundToInt
 
-class IrLookupViewModel(
+class IrLookupViewModel @JvmOverloads constructor(
     private val repository: IrPeakLookupRepository = IrPeakLookupRepository()
 ) : ViewModel() {
 

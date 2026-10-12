@@ -103,49 +103,128 @@ class AiCopilotEngine(private val context: Context) {
         generateResponse(userPrompt, systemInstruction = strictInstruction)
     }
 
+    private fun getGeminiCandidateModels(model: String): List<String> {
+        val resolved = when (model) {
+            "gemini-2.5-flash", "gemini-3.8-flash" -> "gemini-3.5-flash"
+            "gemini-flash" -> "gemini-flash-latest"
+            else -> if (model.isBlank()) "gemini-3.5-flash" else model
+        }
+        return when (resolved) {
+            "gemini-3.5-flash" -> listOf("gemini-3.5-flash", "gemini-flash-latest", "gemini-3.1-flash-lite-preview")
+            "gemini-flash-latest" -> listOf("gemini-flash-latest", "gemini-3.1-flash-lite-preview", "gemini-3.5-flash")
+            "gemini-3.1-flash-lite-preview" -> listOf("gemini-3.1-flash-lite-preview", "gemini-flash-latest")
+            "gemini-3.1-pro-preview" -> listOf("gemini-3.1-pro-preview", "gemini-flash-latest", "gemini-3.1-flash-lite-preview")
+            else -> listOf(resolved, "gemini-flash-latest", "gemini-3.1-flash-lite-preview")
+        }
+    }
+
+    private fun isHighDemandOrQuotaError(code: Int, errorBody: String): Boolean {
+        if (code == 429 || code == 503 || code == 504 || code == 500) return true
+        val lower = errorBody.lowercase()
+        return lower.contains("overload") ||
+                lower.contains("demand") ||
+                lower.contains("exhaust") ||
+                lower.contains("quota") ||
+                lower.contains("rate limit") ||
+                lower.contains("rate_limit") ||
+                lower.contains("too many requests") ||
+                lower.contains("try again later") ||
+                lower.contains("temporarily unavailable") ||
+                lower.contains("resource_exhausted") ||
+                lower.contains("unavailable") ||
+                lower.contains("busy")
+    }
+
     private fun callGemini(apiKey: String, model: String, prompt: String, instruction: String): String {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val candidates = getGeminiCandidateModels(model)
+        var lastException: Exception? = null
 
-        val json = JSONObject().apply {
-            val contents = JSONArray().apply {
-                val turn = JSONObject().apply {
-                    put("role", "user")
+        for (candidateIndex in candidates.indices) {
+            val candidateModel = candidates[candidateIndex]
+            val isFallback = candidateIndex > 0
+            if (isFallback) {
+                // Short exponential backoff when cascading models due to high demand
+                try {
+                    Thread.sleep(450L * candidateIndex)
+                } catch (_: InterruptedException) {}
+            }
+
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$candidateModel:generateContent?key=$apiKey"
+            val json = JSONObject().apply {
+                put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", "$instruction\n\nUser Question:\n$prompt"))
+                        put(JSONObject().put("text", instruction))
                     })
+                })
+                val contents = JSONArray().apply {
+                    val turn = JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().put("text", prompt))
+                        })
+                    }
+                    put(turn)
                 }
-                put(turn)
+                put("contents", contents)
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", 0.2)
+                    put("maxOutputTokens", 1200)
+                })
             }
-            put("contents", contents)
-            put("generationConfig", JSONObject().apply {
-                put("temperature", 0.2)
-                put("maxOutputTokens", 1200)
-            })
+
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            val requestBody = json.toString().toRequestBody(mediaType)
+            val request = Request.Builder().url(url).post(requestBody).build()
+
+            try {
+                httpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string() ?: ""
+                    if (!response.isSuccessful) {
+                        val errObj = try { JSONObject(body).optJSONObject("error") } catch (_: Exception) { null }
+                        val msg = errObj?.optString("message") ?: "HTTP ${response.code}"
+                        val isOverload = isHighDemandOrQuotaError(response.code, "$msg $body")
+                        if (isOverload && candidateIndex < candidates.lastIndex) {
+                            // High demand on candidate model — cascade to next available model
+                            lastException = RuntimeException(msg)
+                            return@use
+                        }
+                        throw RuntimeException(msg)
+                    }
+
+                    val root = JSONObject(body)
+                    val candidatesArr = root.optJSONArray("candidates")
+                    if (candidatesArr != null && candidatesArr.length() > 0) {
+                        val content = candidatesArr.getJSONObject(0).optJSONObject("content")
+                        val parts = content?.optJSONArray("parts")
+                        if (parts != null && parts.length() > 0) {
+                            return parts.getJSONObject(0).optString("text", "No response text.")
+                        }
+                    }
+                    return "No content generated."
+                }
+            } catch (e: Exception) {
+                lastException = e
+                val isRecoverable = isHighDemandOrQuotaError(0, e.localizedMessage ?: "")
+                if (isRecoverable && candidateIndex < candidates.lastIndex) {
+                    continue
+                }
+                if (candidateIndex == candidates.lastIndex) {
+                    throw lastException ?: e
+                }
+            }
         }
 
-        val mediaType = "application/json; charset=utf-8".toMediaType()
-        val requestBody = json.toString().toRequestBody(mediaType)
-        val request = Request.Builder().url(url).post(requestBody).build()
-
-        httpClient.newCall(request).execute().use { response ->
-            val body = response.body?.string() ?: ""
-            if (!response.isSuccessful) {
-                val errObj = try { JSONObject(body).optJSONObject("error") } catch (_: Exception) { null }
-                val msg = errObj?.optString("message") ?: "HTTP ${response.code}"
-                throw RuntimeException(msg)
-            }
-
-            val root = JSONObject(body)
-            val candidates = root.optJSONArray("candidates")
-            if (candidates != null && candidates.length() > 0) {
-                val content = candidates.getJSONObject(0).optJSONObject("content")
-                val parts = content?.optJSONArray("parts")
-                if (parts != null && parts.length() > 0) {
-                    return parts.getJSONObject(0).optString("text", "No response text.")
-                }
-            }
-            return "No content generated."
+        val finalErrMsg = lastException?.localizedMessage ?: "Unknown network failure"
+        if (isHighDemandOrQuotaError(0, finalErrMsg)) {
+            throw RuntimeException(
+                "⚠️ Google Gemini is currently experiencing high server demand across free tier capacity (15 requests/minute).\n\n" +
+                "Tips to resolve:\n" +
+                "• Wait 10–20 seconds and resend your prompt.\n" +
+                "• In Settings / AI Vault, select 'Gemini 3.1 Flash Lite' for highest availability.\n" +
+                "• Original error: $finalErrMsg"
+            )
         }
+        throw lastException ?: RuntimeException("Failed to generate content from Gemini.")
     }
 
     private fun callOpenAiCompatible(

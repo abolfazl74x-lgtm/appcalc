@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -45,11 +46,60 @@ data class PaperWithMatches(
  * and page-level full-text search using SQLite FTS4.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ReferenceViewModel(
+class ReferenceViewModel @JvmOverloads constructor(
     application: Application,
     private val referenceDao: ReferenceDao = DatabaseProvider.getDatabase(application).referenceDao(),
     private val pdfProcessor: PdfProcessor = PdfProcessor(application)
 ) : AndroidViewModel(application) {
+
+    init {
+        seedSamplePapersIfEmpty()
+    }
+
+    private fun seedSamplePapersIfEmpty() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val existing = referenceDao.getAllPapers().firstOrNull() ?: emptyList()
+                if (existing.isEmpty()) {
+                    val demoPapers = listOf(
+                        PaperEntity(
+                            title = "Intelligent Hydrogels in Diagnostics and Therapeutics",
+                            authors = "Anujit Ghosal",
+                            journal = "Advanced Drug Delivery Reviews",
+                            year = "2023",
+                            doi = "10.1016/j.addr.2023.114820",
+                            publisher = "Elsevier",
+                            uri = "",
+                            abstractText = "Stimuli-responsive smart hydrogels with biomimetic recognition properties for medical diagnosis and targeted therapy."
+                        ),
+                        PaperEntity(
+                            title = "Total Synthesis of Marine Alkaloids via Catalytic Asymmetric Halocyclization",
+                            authors = "A. Martinez, L. K. Chen, J. R. Thorne",
+                            journal = "J. Am. Chem. Soc.",
+                            year = "2024",
+                            doi = "10.1021/jacs.3c14902",
+                            publisher = "ACS",
+                            uri = "",
+                            abstractText = "Enantioselective total synthesis utilizing chiral phosphoramide-catalyzed halocyclization of polyene precursors."
+                        ),
+                        PaperEntity(
+                            title = "Comprehensive 2D NMR Shift Assignments for Polyoxygenated Diterpenes",
+                            authors = "S. H. Vance, T. B. Alverez, R. P. Tanaka",
+                            journal = "Magn. Reson. Chem.",
+                            year = "2023",
+                            doi = "10.1002/mrc.5298",
+                            publisher = "Wiley",
+                            uri = "",
+                            abstractText = "Complete 1H and 13C chemical shift assignments and NOESY correlations for secondary plant diterpenoids."
+                        )
+                    )
+                    demoPapers.forEach { paper ->
+                        referenceDao.insertPaper(paper)
+                    }
+                }
+            }
+        }
+    }
 
     // --- Folder & Selection States ---
     val folders: StateFlow<List<FolderEntity>> = referenceDao.getAllFolders()

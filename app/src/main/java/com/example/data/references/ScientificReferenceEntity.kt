@@ -28,4 +28,8 @@ data class ScientificReferenceEntity(
     val dateAdded: Long = System.currentTimeMillis(),
     val pageCount: Int = 1,
     val fullText: String
-)
+) {
+    @get:androidx.room.Ignore
+    val author: String
+        get() = authors.ifBlank { "Unknown Author" }
+}

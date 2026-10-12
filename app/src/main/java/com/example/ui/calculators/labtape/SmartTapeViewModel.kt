@@ -59,6 +59,7 @@ data class SmartTapeUiState(
     val currentInput: String = "",
     val livePreview: String = "",
     val activeUnit: String = "none",
+    val activeStepId: String? = null, // ID of step actively being edited/drafted
     val activeStepIndex: Int? = null, // null means drafting new step, non-null means editing existing
     val isKeypadExpanded: Boolean = true,
     val showUnitPicker: Boolean = false,
@@ -920,6 +921,7 @@ class SmartTapeViewModel @JvmOverloads constructor(
                 steps = loadedSteps,
                 currentInput = "",
                 livePreview = "",
+                activeStepId = null,
                 activeStepIndex = null,
                 showSavedTapesSheet = false,
                 toastMessage = "Session \"${tape.title}\" loaded"
@@ -944,79 +946,211 @@ class SmartTapeViewModel @JvmOverloads constructor(
     // =========================================================================
 
     fun appendToken(token: String) {
-        _uiState.update { state ->
-            val newInput = state.currentInput + token
-            val preview = evaluateLivePreview(newInput, state.steps)
-            state.copy(currentInput = newInput, livePreview = preview)
+        val state = _uiState.value
+        val steps = state.steps.toMutableList()
+        val activeId = state.activeStepId
+        val activeIdx = state.activeStepIndex
+
+        val targetIndex: Int
+        val targetStep: TapeStep
+
+        if (activeId != null && activeIdx != null && activeIdx in steps.indices && steps[activeIdx].id == activeId) {
+            targetIndex = activeIdx
+            targetStep = steps[targetIndex]
+        } else if (activeId != null && steps.any { it.id == activeId }) {
+            targetIndex = steps.indexOfFirst { it.id == activeId }
+            targetStep = steps[targetIndex]
+        } else if (activeIdx != null && activeIdx in steps.indices) {
+            targetIndex = activeIdx
+            targetStep = steps[targetIndex]
+        } else {
+            // No step currently active: create a new active draft step card in the list
+            val newVarName = "R${steps.size + 1}"
+            val newStep = TapeStep(
+                id = UUID.randomUUID().toString(),
+                variableName = newVarName,
+                title = "",
+                expression = "",
+                unit = if (state.activeUnit != "none") state.activeUnit else "none"
+            )
+            steps.add(newStep)
+            targetIndex = steps.size - 1
+            targetStep = newStep
         }
+
+        val updatedExpr = targetStep.expression + token
+        steps[targetIndex] = targetStep.copy(expression = updatedExpr)
+
+        _uiState.update {
+            it.copy(
+                steps = steps,
+                activeStepId = steps[targetIndex].id,
+                activeStepIndex = targetIndex,
+                currentInput = updatedExpr
+            )
+        }
+        recalculateAllSteps()
     }
 
     fun backspace() {
-        _uiState.update { state ->
-            if (state.currentInput.isEmpty()) return@update state
-            val newInput = state.currentInput.dropLast(1)
-            val preview = evaluateLivePreview(newInput, state.steps)
-            state.copy(currentInput = newInput, livePreview = preview)
+        val state = _uiState.value
+        val steps = state.steps.toMutableList()
+        val activeId = state.activeStepId
+        val activeIdx = state.activeStepIndex
+
+        val targetIndex = when {
+            activeId != null && activeIdx != null && activeIdx in steps.indices && steps[activeIdx].id == activeId -> activeIdx
+            activeId != null -> steps.indexOfFirst { it.id == activeId }
+            activeIdx != null && activeIdx in steps.indices -> activeIdx
+            else -> -1
         }
+
+        if (targetIndex < 0 || targetIndex !in steps.indices) return
+
+        val targetStep = steps[targetIndex]
+        if (targetStep.expression.isEmpty()) return
+
+        val updatedExpr = targetStep.expression.dropLast(1)
+        steps[targetIndex] = targetStep.copy(expression = updatedExpr)
+
+        _uiState.update {
+            it.copy(
+                steps = steps,
+                currentInput = updatedExpr
+            )
+        }
+        recalculateAllSteps()
     }
 
     fun clearInput() {
-        _uiState.update { it.copy(currentInput = "", livePreview = "") }
+        val state = _uiState.value
+        val steps = state.steps.toMutableList()
+        val activeId = state.activeStepId
+        val activeIdx = state.activeStepIndex
+
+        val targetIndex = when {
+            activeId != null && activeIdx != null && activeIdx in steps.indices && steps[activeIdx].id == activeId -> activeIdx
+            activeId != null -> steps.indexOfFirst { it.id == activeId }
+            activeIdx != null && activeIdx in steps.indices -> activeIdx
+            else -> -1
+        }
+
+        if (targetIndex in steps.indices) {
+            val targetStep = steps[targetIndex]
+            steps[targetIndex] = targetStep.copy(expression = "")
+            _uiState.update {
+                it.copy(
+                    steps = steps,
+                    currentInput = "",
+                    livePreview = ""
+                )
+            }
+            recalculateAllSteps()
+        } else {
+            _uiState.update { it.copy(currentInput = "", livePreview = "") }
+        }
     }
 
     fun toggleNegate() {
-        _uiState.update { state ->
-            val current = state.currentInput
-            val newInput = when {
+        val state = _uiState.value
+        val steps = state.steps.toMutableList()
+        val activeId = state.activeStepId
+        val activeIdx = state.activeStepIndex
+
+        val targetIndex = when {
+            activeId != null && activeIdx != null && activeIdx in steps.indices && steps[activeIdx].id == activeId -> activeIdx
+            activeId != null -> steps.indexOfFirst { it.id == activeId }
+            activeIdx != null && activeIdx in steps.indices -> activeIdx
+            else -> -1
+        }
+
+        if (targetIndex in steps.indices) {
+            val targetStep = steps[targetIndex]
+            val current = targetStep.expression
+            val updatedExpr = when {
                 current.isEmpty() -> "-"
                 current.startsWith("-") -> current.removePrefix("-")
                 else -> "-$current"
             }
-            val preview = evaluateLivePreview(newInput, state.steps)
-            state.copy(currentInput = newInput, livePreview = preview)
+            steps[targetIndex] = targetStep.copy(expression = updatedExpr)
+            _uiState.update {
+                it.copy(
+                    steps = steps,
+                    currentInput = updatedExpr
+                )
+            }
+            recalculateAllSteps()
+        } else {
+            appendToken("-")
         }
     }
 
     fun calculate() {
         val state = _uiState.value
-        val rawExpr = state.currentInput.trim()
-        if (rawExpr.isEmpty()) return
+        val steps = state.steps.toMutableList()
+        val activeId = state.activeStepId
+        val activeIdx = state.activeStepIndex
 
-        val editIndex = state.activeStepIndex
-        if (editIndex != null && editIndex in state.steps.indices) {
-            // Updating an existing step
-            val updatedList = state.steps.toMutableList()
-            val existing = updatedList[editIndex]
-            updatedList[editIndex] = existing.copy(expression = rawExpr)
+        val targetIndex = when {
+            activeId != null && activeIdx != null && activeIdx in steps.indices && steps[activeIdx].id == activeId -> activeIdx
+            activeId != null -> steps.indexOfFirst { it.id == activeId }
+            activeIdx != null && activeIdx in steps.indices -> activeIdx
+            else -> -1
+        }
+
+        if (targetIndex in steps.indices) {
+            val targetStep = steps[targetIndex]
+            val rawExpr = targetStep.expression.trim()
+            if (rawExpr.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        activeStepId = null,
+                        activeStepIndex = null,
+                        currentInput = "",
+                        livePreview = ""
+                    )
+                }
+                return
+            }
+
+            // Recalculate and finalize
+            recalculateAllSteps()
+
+            val finalizedSteps = _uiState.value.steps
+            val finalizedStep = finalizedSteps.getOrNull(targetIndex)
+            val varName = finalizedStep?.variableName ?: "R${targetIndex + 1}"
+
             _uiState.update {
                 it.copy(
-                    steps = updatedList,
-                    currentInput = "",
-                    livePreview = "",
+                    activeStepId = null,
                     activeStepIndex = null,
-                    toastMessage = "Step ${existing.variableName} updated"
-                )
-            }
-            recalculateAllSteps()
-        } else {
-            // Adding a new step
-            val nextVarName = "R${state.steps.size + 1}"
-            val newStep = TapeStep(
-                variableName = nextVarName,
-                title = "",
-                expression = rawExpr,
-                unit = if (state.activeUnit != "none") state.activeUnit else "none"
-            )
-            val updatedList = state.steps + newStep
-            _uiState.update {
-                it.copy(
-                    steps = updatedList,
                     currentInput = "",
                     livePreview = "",
-                    toastMessage = "Step $nextVarName calculated"
+                    toastMessage = "Step $varName calculated"
                 )
             }
-            recalculateAllSteps()
+        } else {
+            val rawExpr = state.currentInput.trim()
+            if (rawExpr.isNotEmpty()) {
+                val nextVarName = "R${steps.size + 1}"
+                val newStep = TapeStep(
+                    variableName = nextVarName,
+                    title = "",
+                    expression = rawExpr,
+                    unit = if (state.activeUnit != "none") state.activeUnit else "none"
+                )
+                _uiState.update {
+                    it.copy(
+                        steps = steps + newStep,
+                        activeStepId = null,
+                        activeStepIndex = null,
+                        currentInput = "",
+                        livePreview = "",
+                        toastMessage = "Step $nextVarName calculated"
+                    )
+                }
+                recalculateAllSteps()
+            }
         }
     }
 
@@ -1026,6 +1160,7 @@ class SmartTapeViewModel @JvmOverloads constructor(
             val step = state.steps[index]
             _uiState.update {
                 it.copy(
+                    activeStepId = step.id,
                     activeStepIndex = index,
                     currentInput = step.expression,
                     livePreview = step.resultFormatted,
@@ -1035,9 +1170,22 @@ class SmartTapeViewModel @JvmOverloads constructor(
         }
     }
 
+    fun selectStepForEditingById(stepId: String) {
+        val state = _uiState.value
+        val index = state.steps.indexOfFirst { it.id == stepId }
+        if (index >= 0) {
+            selectStepForEditing(index)
+        }
+    }
+
     fun cancelEditing() {
         _uiState.update {
-            it.copy(activeStepIndex = null, currentInput = "", livePreview = "")
+            it.copy(
+                activeStepId = null,
+                activeStepIndex = null,
+                currentInput = "",
+                livePreview = ""
+            )
         }
     }
 
@@ -1049,6 +1197,7 @@ class SmartTapeViewModel @JvmOverloads constructor(
             _uiState.update {
                 it.copy(
                     steps = updatedList,
+                    activeStepId = null,
                     activeStepIndex = null,
                     currentInput = "",
                     livePreview = "",
@@ -1134,6 +1283,7 @@ class SmartTapeViewModel @JvmOverloads constructor(
                 steps = emptyList(),
                 currentInput = "",
                 livePreview = "",
+                activeStepId = null,
                 activeStepIndex = null,
                 toastMessage = if (notifyUser) "New session created" else null
             )
@@ -1146,6 +1296,7 @@ class SmartTapeViewModel @JvmOverloads constructor(
                 steps = emptyList(),
                 currentInput = "",
                 livePreview = "",
+                activeStepId = null,
                 activeStepIndex = null,
                 toastMessage = "All calculation steps cleared"
             )
@@ -1157,13 +1308,18 @@ class SmartTapeViewModel @JvmOverloads constructor(
     // =========================================================================
 
     private fun recalculateAllSteps() {
-        val steps = _uiState.value.steps
+        val state = _uiState.value
+        val steps = state.steps
+        val activeId = state.activeStepId
+        val activeIdx = state.activeStepIndex
         val cumulativeScope = mutableMapOf<String, Double>()
         cumulativeScope.putAll(CONSTANTS)
 
         val updatedSteps = steps.mapIndexed { idx, step ->
             val varName = "R${idx + 1}"
             val expr = step.expression.trim()
+            val isActive = (step.id == activeId) || (activeIdx == idx)
+
             if (expr.isEmpty()) {
                 step.copy(
                     variableName = varName,
@@ -1172,7 +1328,7 @@ class SmartTapeViewModel @JvmOverloads constructor(
                     isValid = true,
                     errorMessage = null
                 )
-            } else if (step.toolMetadata != null && step.result != null) {
+            } else if (step.toolMetadata != null && step.result != null && !isActive) {
                 // If it's an imported tool context with pre-calculated result, retain it in scope
                 cumulativeScope[varName] = step.result
                 cumulativeScope[varName.lowercase(Locale.ROOT)] = step.result
@@ -1194,7 +1350,16 @@ class SmartTapeViewModel @JvmOverloads constructor(
                         errorMessage = null
                     )
                 } catch (e: Exception) {
-                    if (step.result != null) {
+                    if (isActive) {
+                        // User is actively in-place typing an equation (e.g., partial operator)
+                        step.copy(
+                            variableName = varName,
+                            result = null,
+                            resultFormatted = "...",
+                            isValid = true,
+                            errorMessage = null
+                        )
+                    } else if (step.result != null) {
                         // Pre-calculated result from dynamic tools with descriptive formulas/units
                         cumulativeScope[varName] = step.result
                         cumulativeScope[varName.lowercase(Locale.ROOT)] = step.result
@@ -1216,7 +1381,22 @@ class SmartTapeViewModel @JvmOverloads constructor(
             }
         }
 
-        _uiState.update { it.copy(steps = updatedSteps) }
+        val activeStep = updatedSteps.find { it.id == activeId }
+            ?: (if (activeIdx != null && activeIdx in updatedSteps.indices) updatedSteps[activeIdx] else null)
+        val currentInput = activeStep?.expression ?: state.currentInput
+        val livePreview = if (activeStep != null && activeStep.result != null) {
+            activeStep.resultFormatted
+        } else {
+            ""
+        }
+
+        _uiState.update {
+            it.copy(
+                steps = updatedSteps,
+                currentInput = currentInput,
+                livePreview = livePreview
+            )
+        }
     }
 
     private fun evaluateLivePreview(input: String, existingSteps: List<TapeStep>): String {

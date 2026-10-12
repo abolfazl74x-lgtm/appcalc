@@ -635,7 +635,7 @@ fun TimelapseScreen(
                         text = "• Headless CameraX: Releases camera sensor between intervals to conserve battery and avoid heat.\n" +
                                 "• Exact AlarmManager: Wakes CPU exactly at configured intervals even under Android Doze.\n" +
                                 "• Screen-Off Safe: You can lock the device or switch to other apps.\n" +
-                                "• Offline MP4 Stitcher: Uses FFmpegKit to render high-resolution 30fps videos on-device.",
+                                "• Offline MP4 Stitcher: Uses native hardware-accelerated MediaCodec to render high-resolution 30fps videos on-device.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }

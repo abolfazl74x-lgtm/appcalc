@@ -62,7 +62,7 @@ data class UniversalStoichiometryState(
     val liquidDensityText: String = "1.0"
 )
 
-class UniversalStoichiometryViewModel(
+class UniversalStoichiometryViewModel @JvmOverloads constructor(
     application: Application? = null
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(UniversalStoichiometryState())

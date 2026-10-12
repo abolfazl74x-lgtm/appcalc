@@ -2,6 +2,7 @@ package com.example.data.references
 
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Ignore
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -38,4 +39,8 @@ data class PaperEntity(
     val issue: String = "",
     val pagesRange: String = "",
     val publisher: String = ""
-)
+) {
+    @get:Ignore
+    val author: String
+        get() = authors.ifBlank { "Unknown Author" }
+}

@@ -1,14 +1,19 @@
 package com.example.timelapse.video
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.util.Log
-import com.arthenica.ffmpegkit.FFmpegKit
-import com.arthenica.ffmpegkit.ReturnCode
+import android.view.Surface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 private const val TAG = "VideoStitcher"
 
@@ -22,12 +27,8 @@ object VideoStitcher {
     )
 
     /**
-     * Stitches sequentially named JPEG images (img_0001.jpg, img_0002.jpg, ...)
-     * inside [sessionDir] into a 30fps .mp4 video using FFmpegKit.
-     *
-     * @param sessionDir Directory containing the sequentially numbered images.
-     * @param frameRate Target playback frame rate (default: 30 fps).
-     * @param onProgress Optional callback for progress logging.
+     * Stitches sequentially named JPEG images (img_0001.jpg, ...)
+     * inside [sessionDir] into a 30fps .mp4 video using native Android MediaCodec & MediaMuxer.
      */
     suspend fun stitchImagesToVideo(
         context: Context,
@@ -48,106 +49,168 @@ object VideoStitcher {
             )
         }
 
-        val firstFile = imageFiles.first()
-        val startNum = Regex("img_(\\d+)\\.jpg").find(firstFile.name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
         val outputVideoFile = File(sessionDir, "timelapse_stitched_${System.currentTimeMillis()}.mp4")
-        val inputPattern = File(sessionDir, "img_%04d.jpg").absolutePath
-
-        fun createCommand(useLibx264: Boolean): String = buildString {
-            append("-y ") // Overwrite output if exists
-            append("-framerate $frameRate ") // Read inputs at frameRate
-            append("-start_number $startNum ")
-            append("-i \"$inputPattern\" ") // Sequential input pattern
-            append("-vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\" ") // Guarantee even dimensions for H.264 / YUV420p
-            if (useLibx264) {
-                append("-c:v libx264 ") // Standard H.264 video codec
-                append("-pix_fmt yuv420p ") // Standard pixel format for maximum compatibility
-                append("-crf 20 ") // High quality visual output
-            } else {
-                append("-c:v mpeg4 ") // Universal fallback encoder
-                append("-q:v 3 ")
-                append("-pix_fmt yuv420p ")
-            }
-            append("-movflags +faststart ") // Web/mobile streaming optimized header
-            append("\"${outputVideoFile.absolutePath}\"")
-        }
-
-        val primaryCommand = createCommand(useLibx264 = true)
-        Log.d(TAG, "Executing FFmpegKit command: $primaryCommand")
         onProgress?.invoke("Initializing video encoding for ${imageFiles.size} frames at ${frameRate}fps...")
 
-        val logAccumulator = StringBuilder()
+        var firstBitmap: Bitmap? = null
+        try {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(imageFiles.first().absolutePath, options)
+            var width = options.outWidth
+            var height = options.outHeight
 
-        return@withContext suspendCoroutine { continuation ->
-            fun executeCommand(command: String, isRetry: Boolean) {
-                try {
-                    FFmpegKit.executeAsync(
-                        command,
-                        { session ->
-                            val state = session.state
-                            val returnCode = session.returnCode
-                            val fullLogs = session.allLogsAsString ?: session.output ?: logAccumulator.toString()
-                            if (ReturnCode.isSuccess(returnCode)) {
-                                Log.i(TAG, "FFmpeg video stitching SUCCEEDED! Video saved at: ${outputVideoFile.absolutePath}")
-                                continuation.resume(
-                                    StitchResult(
-                                        success = true,
-                                        outputFile = outputVideoFile,
-                                        frameCount = imageFiles.size,
-                                        logs = fullLogs
-                                    )
-                                )
-                            } else if (ReturnCode.isCancel(returnCode)) {
-                                Log.w(TAG, "FFmpeg video stitching was CANCELLED.")
-                                continuation.resume(
-                                    StitchResult(
-                                        success = false,
-                                        outputFile = null,
-                                        frameCount = imageFiles.size,
-                                        logs = "Operation was cancelled. Logs:\n$fullLogs"
-                                    )
-                                )
-                            } else {
-                                Log.e(TAG, "FFmpeg stitching failed with returnCode: $returnCode. State: $state. Logs:\n$fullLogs")
-                                if (!isRetry) {
-                                    Log.w(TAG, "Retrying video stitch with universal mpeg4 encoder fallback...")
-                                    onProgress?.invoke("Retrying with universal encoder...")
-                                    executeCommand(createCommand(useLibx264 = false), isRetry = true)
-                                } else {
-                                    continuation.resume(
-                                        StitchResult(
-                                            success = false,
-                                            outputFile = null,
-                                            frameCount = imageFiles.size,
-                                            logs = "FFmpeg error (code $returnCode):\n$fullLogs"
-                                        )
-                                    )
-                                }
-                            }
-                        },
-                        { log ->
-                            val message = log.message
-                            logAccumulator.append(message).append("\n")
-                            onProgress?.invoke(message)
-                        },
-                        { statistics ->
-                            Log.v(TAG, "FFmpeg progress frame: ${statistics.videoFrameNumber}, speed: ${statistics.speed}x")
+            if (width <= 0 || height <= 0) {
+                return@withContext StitchResult(
+                    success = false,
+                    outputFile = null,
+                    frameCount = imageFiles.size,
+                    logs = "Invalid dimensions for first image: ${width}x${height}"
+                )
+            }
+
+            // Ensure even dimensions for H.264
+            width = (width / 2) * 2
+            height = (height / 2) * 2
+
+            // Cap dimensions to standard 1080p if oversized to prevent encoder failures on low-end hardware
+            if (width > 1920 || height > 1080) {
+                val scale = minOf(1920.0 / width, 1080.0 / height)
+                width = ((width * scale).toInt() / 2) * 2
+                height = ((height * scale).toInt() / 2) * 2
+            }
+
+            val mimeType = MediaFormat.MIMETYPE_VIDEO_AVC
+            val format = MediaFormat.createVideoFormat(mimeType, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, width * height * 4)
+                setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+
+            val encoder = MediaCodec.createEncoderByType(mimeType)
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val inputSurface: Surface = encoder.createInputSurface()
+            encoder.start()
+
+            val muxer = MediaMuxer(outputVideoFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            var videoTrackIndex = -1
+            var muxerStarted = false
+            val bufferInfo = MediaCodec.BufferInfo()
+
+            val frameDurationUs = (1_000_000L / frameRate)
+            var currentPtsUs = 0L
+
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+            for ((index, file) in imageFiles.withIndex()) {
+                val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: continue
+                val scaledBitmap = if (bitmap.width != width || bitmap.height != height) {
+                    Bitmap.createScaledBitmap(bitmap, width, height, true).also {
+                        if (it != bitmap) bitmap.recycle()
+                    }
+                } else {
+                    bitmap
+                }
+
+                // Render frame to input surface
+                val canvas = inputSurface.lockCanvas(null)
+                canvas.drawBitmap(scaledBitmap, 0f, 0f, paint)
+                inputSurface.unlockCanvasAndPost(canvas)
+                scaledBitmap.recycle()
+
+                currentPtsUs += frameDurationUs
+                onProgress?.invoke("Encoding frame ${index + 1}/${imageFiles.size}...")
+
+                // Drain encoder
+                while (true) {
+                    val outputBufferIndex = encoder.dequeueOutputBuffer(bufferInfo, 0)
+                    if (outputBufferIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (muxerStarted) {
+                            throw RuntimeException("Output format changed twice")
                         }
-                    )
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Failed to launch FFmpeg execution: ${t.message}", t)
-                    continuation.resume(
-                        StitchResult(
-                            success = false,
-                            outputFile = null,
-                            frameCount = imageFiles.size,
-                            logs = "Error initializing FFmpeg: ${t.message}"
-                        )
-                    )
+                        videoTrackIndex = muxer.addTrack(encoder.outputFormat)
+                        muxer.start()
+                        muxerStarted = true
+                    } else if (outputBufferIndex >= 0) {
+                        val outputBuffer = encoder.getOutputBuffer(outputBufferIndex)
+                        if (outputBuffer != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            if (muxerStarted && bufferInfo.size > 0) {
+                                outputBuffer.position(bufferInfo.offset)
+                                outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                                bufferInfo.presentationTimeUs = currentPtsUs
+                                muxer.writeSampleData(videoTrackIndex, outputBuffer, bufferInfo)
+                            }
+                        }
+                        encoder.releaseOutputBuffer(outputBufferIndex, false)
+                    } else {
+                        break
+                    }
                 }
             }
 
-            executeCommand(primaryCommand, isRetry = false)
+            // Signal end of stream
+            encoder.signalEndOfInputStream()
+
+            // Drain remaining frames
+            var done = false
+            while (!done) {
+                val outputBufferIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000)
+                if (outputBufferIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    if (!muxerStarted) {
+                        videoTrackIndex = muxer.addTrack(encoder.outputFormat)
+                        muxer.start()
+                        muxerStarted = true
+                    }
+                } else if (outputBufferIndex >= 0) {
+                    val outputBuffer = encoder.getOutputBuffer(outputBufferIndex)
+                    if (outputBuffer != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        if (muxerStarted && bufferInfo.size > 0) {
+                            outputBuffer.position(bufferInfo.offset)
+                            outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                            muxer.writeSampleData(videoTrackIndex, outputBuffer, bufferInfo)
+                        }
+                    }
+                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        done = true
+                    }
+                    encoder.releaseOutputBuffer(outputBufferIndex, false)
+                } else if (outputBufferIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    done = true
+                }
+            }
+
+            try {
+                encoder.stop()
+                encoder.release()
+                inputSurface.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error cleaning up encoder", e)
+            }
+
+            try {
+                if (muxerStarted) {
+                    muxer.stop()
+                }
+                muxer.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error stopping muxer", e)
+            }
+
+            Log.i(TAG, "Native video stitching SUCCEEDED! Video saved at: ${outputVideoFile.absolutePath}")
+            return@withContext StitchResult(
+                success = true,
+                outputFile = outputVideoFile,
+                frameCount = imageFiles.size,
+                logs = "Successfully stitched ${imageFiles.size} frames at ${frameRate}fps."
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "Video stitching failed: ${t.message}", t)
+            return@withContext StitchResult(
+                success = false,
+                outputFile = null,
+                frameCount = imageFiles.size,
+                logs = "Encoding failed: ${t.message}"
+            )
         }
     }
 }

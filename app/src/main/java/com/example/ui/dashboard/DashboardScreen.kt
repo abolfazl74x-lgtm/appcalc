@@ -283,6 +283,9 @@ val categories = listOf(
         icon = Icons.Default.MenuBook,
         color = Color(0xFFF3E5F5),
         calculators = listOf(
+            CalculatorItem("My Materials (Inventory)", "my_materials", icon = Icons.Default.Inventory2, subtitle = "Manage lab chemicals offline with PubChem CAS auto-fill"),
+            CalculatorItem("Lab Notebook", "notebook", icon = Icons.Default.Book, subtitle = "Observations, rich text, voice notes & experimental protocol log"),
+            CalculatorItem("Project Workflow Mind Map", "project_workflow", icon = Icons.Default.AccountTree, subtitle = "Interactive visual experiment protocol & flowchart canvas"),
             CalculatorItem("Scientific Reference Center", "scientific_reference_center", icon = Icons.Default.LibraryBooks, subtitle = "PDF ingestion, full-text search, DOI metadata & nested folders"),
             CalculatorItem("Periodic Table", "periodic_table", icon = Icons.Default.TableChart, subtitle = "Interactive elements, electron configs, molar weights"),
             CalculatorItem("Lab Calc Sheet", "lab_calc_sheet", icon = Icons.Default.TableView, subtitle = "Mini spreadsheet, cell formulas, SUM/AVERAGE & CSV export"),
@@ -362,7 +365,8 @@ fun DashboardScreen(
     onNavigateToNotebook: () -> Unit,
     onNavigateToWorkflow: () -> Unit,
     onNavigateToEmergency: () -> Unit = { onNavigateToCalculator("emergency_first_aid") },
-    onNavigateToLabCalculator: () -> Unit = { onNavigateToCalculator("lab_calculator") }
+    onNavigateToLabCalculator: () -> Unit = { onNavigateToCalculator("lab_calculator") },
+    onNavigateToSearch: () -> Unit = { onNavigateToCalculator("search_tools") }
 ) {
     val favorites by dashboardViewModel.favorites.collectAsStateWithLifecycle()
 
@@ -448,14 +452,45 @@ fun DashboardScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onNavigateToWorkflow) {
-                        Icon(Icons.Default.AccountTree, contentDescription = "Project Workflow Mind Map", tint = MaterialTheme.colorScheme.primary)
+                    IconButton(
+                        onClick = onNavigateToSearch,
+                        modifier = Modifier.testTag("btnSearchTools")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search Tools",
+                            tint = PrimaryPurple
+                        )
                     }
-                    IconButton(onClick = onNavigateToNotebook) {
-                        Icon(Icons.Default.Book, contentDescription = "Lab Notebook", tint = PrimaryPurple)
+                    IconButton(
+                        onClick = onNavigateToWorkflow,
+                        modifier = Modifier.testTag("btnProjectWorkflow")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountTree,
+                            contentDescription = "Project Workflow Mind Map",
+                            tint = PrimaryPurple
+                        )
                     }
-                    IconButton(onClick = onNavigateToFavorites) {
-                        Icon(Icons.Default.Star, contentDescription = "Favorites", tint = Color(0xFFFFC107))
+                    IconButton(
+                        onClick = onNavigateToNotebook,
+                        modifier = Modifier.testTag("btnLabNotebook")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Book,
+                            contentDescription = "Lab Notebook",
+                            tint = PrimaryPurple
+                        )
+                    }
+                    IconButton(
+                        onClick = onNavigateToFavorites,
+                        modifier = Modifier.testTag("btnFavorites")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = "Quick Access Favorites",
+                            tint = Color(0xFFFFB300)
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -474,7 +509,7 @@ fun DashboardScreen(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {

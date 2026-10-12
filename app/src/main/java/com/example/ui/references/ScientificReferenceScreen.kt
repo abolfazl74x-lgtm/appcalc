@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.navigation.NavController
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +63,11 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScientificReferenceScreen(
+    selectionMode: Boolean = false,
+    navController: NavController? = null,
     onBack: () -> Unit = {},
     onNavigateToPublisherSearch: () -> Unit = {},
+    onPaperSelected: ((PaperEntity) -> Unit)? = null,
     viewModel: ReferenceViewModel = viewModel(
         factory = ReferenceViewModel.Factory(
             LocalContext.current.applicationContext as Application
@@ -70,6 +75,17 @@ fun ScientificReferenceScreen(
     )
 ) {
     val context = LocalContext.current
+
+    val handlePaperSelection: (PaperEntity) -> Unit = { paper ->
+        val citationText = "[Ref: ${paper.title} - ${paper.author}]"
+        navController?.previousBackStackEntry?.savedStateHandle?.set("selectedCitation", citationText)
+        onPaperSelected?.invoke(paper)
+        if (navController != null) {
+            navController.popBackStack()
+        } else {
+            onBack()
+        }
+    }
 
     // Observe ViewModel States
     val folders by viewModel.folders.collectAsStateWithLifecycle()
@@ -138,12 +154,12 @@ fun ScientificReferenceScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Reference Center",
+                            text = if (selectionMode) "Select Reference" else "Reference Center",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Page-Level Deep Full-Text Search",
+                            text = if (selectionMode) "Tap a paper to cite in note" else "Page-Level Deep Full-Text Search",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -161,6 +177,24 @@ fun ScientificReferenceScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            if (navController != null) {
+                                navController.navigate("dashboard") {
+                                    popUpTo("dashboard") { inclusive = false }
+                                }
+                            } else {
+                                onBack()
+                            }
+                        },
+                        modifier = Modifier.testTag("ref_dashboard_quick_access")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = "Main Dashboard",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(
                         onClick = onNavigateToPublisherSearch,
                         modifier = Modifier.testTag("ref_online_publisher_search_button")
@@ -236,6 +270,44 @@ fun ScientificReferenceScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+
+            if (selectionMode) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("ref_selection_mode_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Citation Selection Active",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "Tap any reference card to insert citation into your note.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -460,9 +532,15 @@ fun ScientificReferenceScreen(
                                 paper = result.paper,
                                 folderName = folderName,
                                 pageMatches = result.pageMatches,
+                                selectionMode = selectionMode,
+                                onSelectPaper = { handlePaperSelection(result.paper) },
                                 onOpenPdf = { page ->
-                                    viewingInitialPage = page
-                                    viewingPaper = result.paper
+                                    if (selectionMode) {
+                                        handlePaperSelection(result.paper)
+                                    } else {
+                                        viewingInitialPage = page
+                                        viewingPaper = result.paper
+                                    }
                                 },
                                 onMoveFolder = { paperToMove = result.paper },
                                 onDelete = { paperToDelete = result.paper },
@@ -481,9 +559,15 @@ fun ScientificReferenceScreen(
                                 paper = paper,
                                 folderName = folderName,
                                 pageMatches = emptyList(),
+                                selectionMode = selectionMode,
+                                onSelectPaper = { handlePaperSelection(paper) },
                                 onOpenPdf = { page ->
-                                    viewingInitialPage = page
-                                    viewingPaper = paper
+                                    if (selectionMode) {
+                                        handlePaperSelection(paper)
+                                    } else {
+                                        viewingInitialPage = page
+                                        viewingPaper = paper
+                                    }
                                 },
                                 onMoveFolder = { paperToMove = paper },
                                 onDelete = { paperToDelete = paper },
@@ -644,6 +728,8 @@ fun ReferenceCard(
     paper: PaperEntity,
     folderName: String?,
     pageMatches: List<PageSearchResult>,
+    selectionMode: Boolean = false,
+    onSelectPaper: () -> Unit = {},
     onOpenPdf: (page: Int) -> Unit,
     onMoveFolder: () -> Unit,
     onDelete: () -> Unit,
@@ -655,12 +741,21 @@ fun ReferenceCard(
     ElevatedCard(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = if (selectionMode) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("ref_paper_card_${paper.id}")
+            .then(
+                if (selectionMode) {
+                    Modifier
+                        .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                        .clickable(onClick = onSelectPaper)
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Column(
             modifier = Modifier
@@ -1037,26 +1132,50 @@ fun ReferenceCard(
                     )
                 }
 
-                // Open & View PDF Button (Opens to Page 1 by default, or specific page if clicked from snippet)
-                Button(
-                    onClick = { onOpenPdf(1) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PictureAsPdf,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Open PDF",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                if (selectionMode) {
+                    Button(
+                        onClick = onSelectPaper,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("ref_select_citation_btn_${paper.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Select Citation",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    // Open & View PDF Button (Opens to Page 1 by default, or specific page if clicked from snippet)
+                    Button(
+                        onClick = { onOpenPdf(1) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PictureAsPdf,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Open PDF",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }

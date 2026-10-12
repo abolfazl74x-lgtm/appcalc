@@ -158,7 +158,9 @@ fun AiCopilotScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    Column(
+                        modifier = Modifier.clickable { viewModel.setVaultModalOpen(true) }
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("AI Voice Copilot", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                             Surface(
@@ -175,7 +177,7 @@ fun AiCopilotScreen(
                             }
                         }
                         Text(
-                            "${currentProvider.name} • ${state.activeModel.ifBlank { currentProvider.defaultModel }}",
+                            "${currentProvider.name} • ${state.activeModel.ifBlank { currentProvider.defaultModel }} ⚙️",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1

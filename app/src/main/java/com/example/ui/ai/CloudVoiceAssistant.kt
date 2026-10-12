@@ -14,6 +14,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -141,6 +143,11 @@ class CloudSpeechToTextService(
             return@withContext Result.failure(IllegalStateException("No audio recorded."))
         }
 
+        // If Gemini API key is configured or default STT is used with Gemini key, transcribe natively with Gemini
+        if (apiKey.startsWith("AIza") || sttEndpointUrl.contains("googleapis.com")) {
+            return@withContext transcribeWithGemini(audioFile, apiKey, language)
+        }
+
         try {
             val mediaType = "audio/m4a".toMediaType()
             val requestBody = MultipartBody.Builder()
@@ -187,6 +194,95 @@ class CloudSpeechToTextService(
             Result.failure(e)
         }
     }
+
+    private fun transcribeWithGemini(
+        audioFile: File,
+        apiKey: String,
+        language: String
+    ): Result<String> {
+        val candidates = listOf("gemini-flash-latest", "gemini-3.1-flash-lite-preview", "gemini-3.5-flash")
+        var lastErr: String? = null
+
+        for (candidateIndex in candidates.indices) {
+            val candidateModel = candidates[candidateIndex]
+            if (candidateIndex > 0) {
+                try {
+                    Thread.sleep(350L * candidateIndex)
+                } catch (_: InterruptedException) {}
+            }
+            try {
+                val audioBytes = audioFile.readBytes()
+                val base64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
+                val langInstruction = if (language == "fa") "Transcribe the spoken audio in Persian." else "Transcribe the spoken audio accurately."
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$candidateModel:generateContent?key=$apiKey"
+
+                val payload = JSONObject().apply {
+                    val contents = JSONArray().apply {
+                        val turn = JSONObject().apply {
+                            put("role", "user")
+                            put("parts", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("text", "$langInstruction Return ONLY the transcribed text, without any explanation, markdown, quotation marks, or extra notes.")
+                                })
+                                put(JSONObject().apply {
+                                    put("inlineData", JSONObject().apply {
+                                        put("mimeType", "audio/mp4")
+                                        put("data", base64)
+                                    })
+                                })
+                            })
+                        }
+                        put(turn)
+                    }
+                    put("contents", contents)
+                    put("generationConfig", JSONObject().apply {
+                        put("temperature", 0.0)
+                        put("maxOutputTokens", 500)
+                    })
+                }
+
+                val mediaType = "application/json; charset=utf-8".toMediaType()
+                val req = Request.Builder()
+                    .url(url)
+                    .post(payload.toString().toRequestBody(mediaType))
+                    .build()
+
+                val response = client.newCall(req).execute()
+                val bodyString = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    val errObj = try { JSONObject(bodyString).optJSONObject("error") } catch (_: Exception) { null }
+                    val msg = errObj?.optString("message") ?: "Gemini STT HTTP ${response.code}"
+                    lastErr = msg
+                    val isOverload = response.code == 429 || response.code == 503 ||
+                            msg.contains("overload", ignoreCase = true) ||
+                            msg.contains("demand", ignoreCase = true) ||
+                            msg.contains("exhaust", ignoreCase = true) ||
+                            msg.contains("quota", ignoreCase = true)
+                    if (isOverload && candidateIndex < candidates.lastIndex) {
+                        continue
+                    }
+                    return Result.failure(RuntimeException(msg))
+                }
+                val root = JSONObject(bodyString)
+                val candidatesArr = root.optJSONArray("candidates")
+                if (candidatesArr != null && candidatesArr.length() > 0) {
+                    val content = candidatesArr.getJSONObject(0).optJSONObject("content")
+                    val parts = content?.optJSONArray("parts")
+                    if (parts != null && parts.length() > 0) {
+                        val text = parts.getJSONObject(0).optString("text", "").trim()
+                        if (text.isNotBlank()) {
+                            return Result.success(text)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                lastErr = e.localizedMessage
+                if (candidateIndex < candidates.lastIndex) continue
+                return Result.failure(e)
+            }
+        }
+        return Result.failure(RuntimeException(lastErr ?: "No speech recognized by Gemini."))
+    }
 }
 
 /**
@@ -228,6 +324,15 @@ class CloudTextToSpeechPlayer(
     ) = withContext(Dispatchers.IO) {
         stop()
 
+        // If endpoint is the placeholder example URL or blank, use local TextToSpeech immediately
+        val isPlaceholder = ttsEndpointUrl.contains("api.example.com") || ttsEndpointUrl.isBlank()
+        if (isPlaceholder) {
+            withContext(Dispatchers.Main) {
+                speakLocally(text, onStarted, onFinished, onError)
+            }
+            return@withContext
+        }
+
         try {
             val encodedText = URLEncoder.encode(text, "UTF-8")
             val fullUrl = if (ttsEndpointUrl.contains("text=")) {
@@ -259,36 +364,32 @@ class CloudTextToSpeechPlayer(
                 }
             }
 
-            // If online TTS endpoint is a placeholder or returned non-200, try local fallback
+            // Fallback to local TextToSpeech
             withContext(Dispatchers.Main) {
-                if (isFallbackInitialized && fallbackTts != null) {
-                    onStarted()
-                    fallbackTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tts_id")
-                    // Release speaking state after speaking duration estimate
-                    val estDurationMs = (text.length * 75L).coerceIn(1500L, 12000L)
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        onFinished()
-                    }, estDurationMs)
-                } else {
-                    // Inform the user that cloud TTS placeholder was invoked
-                    onFinished()
-                }
+                speakLocally(text, onStarted, onFinished, onError)
             }
         } catch (e: Exception) {
             withContext(Dispatchers.Main) {
-                // If offline or network error, attempt local speech synthesis
-                if (isFallbackInitialized && fallbackTts != null) {
-                    onStarted()
-                    fallbackTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tts_id")
-                    val estDurationMs = (text.length * 75L).coerceIn(1500L, 12000L)
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        onFinished()
-                    }, estDurationMs)
-                } else {
-                    onError(e.localizedMessage ?: "TTS error")
-                    onFinished()
-                }
+                speakLocally(text, onStarted, onFinished, onError)
             }
+        }
+    }
+
+    private fun speakLocally(
+        text: String,
+        onStarted: () -> Unit,
+        onFinished: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (isFallbackInitialized && fallbackTts != null) {
+            onStarted()
+            fallbackTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tts_id")
+            val estDurationMs = (text.length * 70L).coerceIn(1200L, 10000L)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                onFinished()
+            }, estDurationMs)
+        } else {
+            onFinished()
         }
     }
 

@@ -74,7 +74,13 @@ class AiKeyVaultRepository private constructor(context: Context) {
 
     fun getSelectedModel(provider: AiProviderId): String {
         val defaultModel = AiProvidersRegistry.get(provider).defaultModel
-        return prefs.getString(modelKeyForProvider(provider), defaultModel) ?: defaultModel
+        val saved = prefs.getString(modelKeyForProvider(provider), defaultModel) ?: defaultModel
+        if (provider == AiProviderId.GEMINI) {
+            if (saved == "gemini-2.5-flash" || saved == "gemini-3.8-flash" || saved.isBlank()) {
+                return "gemini-3.5-flash"
+            }
+        }
+        return saved
     }
 
     fun saveSelectedModel(provider: AiProviderId, model: String) {

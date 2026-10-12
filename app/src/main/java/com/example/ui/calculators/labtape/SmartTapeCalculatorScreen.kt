@@ -10,6 +10,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -136,7 +137,8 @@ data class StandaloneLabTool(
     val subtitle: String,
     val route: String,
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val testTag: String
+    val testTag: String,
+    val category: String = "Solutions"
 )
 
 val STANDALONE_LAB_TOOLS = listOf(
@@ -263,17 +265,25 @@ fun SmartTapeCalculatorScreen(
 
     // Intercept hardware back button
     BackHandler {
-        if (uiState.activeStepIndex != null) {
+        if (uiState.activeStepId != null || uiState.activeStepIndex != null) {
             viewModel.cancelEditing()
         } else {
             onBack()
         }
     }
 
-    // Auto-scroll to bottom when new steps are calculated
-    LaunchedEffect(uiState.steps.size) {
-        if (uiState.steps.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.steps.size - 1)
+    val activeStep = uiState.steps.find { it.id == uiState.activeStepId }
+    val activeExpressionLength = activeStep?.expression?.length ?: 0
+    val activeStepIndex = remember(uiState.steps, uiState.activeStepId, uiState.activeStepIndex) {
+        val found = uiState.steps.indexOfFirst { it.id == uiState.activeStepId }
+        if (found >= 0) found else uiState.activeStepIndex
+    }
+
+    // Auto-scroll to ensure the active/editing card remains fully visible above the keypad
+    LaunchedEffect(uiState.activeStepId, activeStepIndex, activeExpressionLength, uiState.steps.size) {
+        val targetIndex = activeStepIndex ?: (uiState.steps.size - 1).takeIf { it >= 0 }
+        if (targetIndex != null && targetIndex in uiState.steps.indices) {
+            listState.animateScrollToItem(targetIndex)
         }
     }
 
@@ -474,7 +484,7 @@ fun SmartTapeCalculatorScreen(
                             items = uiState.steps,
                             key = { _, step -> step.id }
                         ) { index, step ->
-                            val isSelected = uiState.activeStepIndex == index
+                            val isSelected = (step.id == uiState.activeStepId) || (uiState.activeStepIndex == index)
                             TapeStepCard(
                                 step = step,
                                 isSelected = isSelected,
@@ -803,11 +813,12 @@ private fun TapeStepCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .border(
-                width = if (isSelected) 1.5.dp else 1.dp,
+                width = if (isSelected) 2.dp else 1.dp,
                 color = if (isSelected) AccentCyan else Color(0x22FFFFFF),
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable { onCardClick() },
+            .clickable { onCardClick() }
+            .testTag("tape_step_card_${step.variableName}"),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) CardBgActive else CardBgDark
         )
@@ -815,9 +826,9 @@ private fun TapeStepCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(14.dp)
         ) {
-            // Header Row: Variable badge, Title, Unit badge, Delete
+            // Header Row: Variable badge, Title, Unit badge, Active indicator, Delete
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -826,7 +837,7 @@ private fun TapeStepCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(AccentCyan)
+                        .background(if (isSelected) AccentCyan else Color(0x3300D2D3))
                         .clickable { onVariableBadgeClick() }
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     contentAlignment = Alignment.Center
@@ -834,12 +845,32 @@ private fun TapeStepCard(
                     Text(
                         text = step.variableName,
                         fontWeight = FontWeight.Bold,
-                        color = BgDark,
+                        color = if (isSelected) BgDark else AccentCyan,
                         fontSize = 12.sp
                     )
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
+
+                // Active "LIVE EDITING" Pill if selected
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFFFECA57).copy(alpha = 0.2f))
+                            .border(1.dp, Color(0xFFFECA57), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "LIVE EDITING",
+                            color = Color(0xFFFECA57),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
 
                 // Step Title: R{N} | <Tool>
                 val titleText = if (step.title.isNotEmpty()) {
@@ -880,7 +911,9 @@ private fun TapeStepCard(
                 // Delete button
                 IconButton(
                     onClick = onDeleteClick,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier
+                        .size(28.dp)
+                        .testTag("delete_step_${step.variableName}")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -891,21 +924,41 @@ private fun TapeStepCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Expression line
+            // Expression line: LIVE in-place editing display with no line limits and natural wrapping
+            val expressionDisplay = if (step.expression.isNotEmpty()) {
+                step.expression
+            } else if (isSelected) {
+                "Type formula with keypad..."
+            } else {
+                "—"
+            }
+
             Text(
-                text = step.expression,
-                style = MaterialTheme.typography.bodyMedium.copy(
+                text = expressionDisplay,
+                style = MaterialTheme.typography.bodyLarge.copy(
                     fontFamily = FontFamily.Monospace,
-                    color = TextSecondary
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    color = when {
+                        step.expression.isEmpty() -> TextMuted
+                        isSelected -> Color(0xFFE2E8F0)
+                        else -> TextSecondary
+                    }
                 ),
-                modifier = Modifier.fillMaxWidth()
+                maxLines = Int.MAX_VALUE,
+                softWrap = true,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tape_step_expression_${step.variableName}")
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Result line
+            // Result line: Real-time evaluated result displayed dynamically inside the active card
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -920,15 +973,25 @@ private fun TapeStepCard(
                 )
 
                 if (step.isValid) {
+                    val formatted = step.resultFormatted
+                    val displayResult = if (formatted.isNotEmpty() && formatted != "—") {
+                        formatted
+                    } else if (isSelected && step.expression.isNotEmpty()) {
+                        "..."
+                    } else {
+                        "—"
+                    }
+
                     Text(
-                        text = step.resultFormatted,
+                        text = displayResult,
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
+                            color = if (displayResult == "...") TextMuted else TextPrimary,
                             fontFamily = FontFamily.Monospace
-                        )
+                        ),
+                        modifier = Modifier.testTag("tape_step_result_${step.variableName}")
                     )
-                    if (step.unit != "none") {
+                    if (step.unit != "none" && displayResult != "..." && displayResult != "—") {
                         Text(
                             text = " ${step.unit}",
                             style = MaterialTheme.typography.bodyMedium,
@@ -938,10 +1001,11 @@ private fun TapeStepCard(
                     }
                 } else {
                     Text(
-                        text = step.errorMessage ?: "Calculation Error",
+                        text = if (isSelected) "..." else (step.errorMessage ?: "Calculation Error"),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = DangerColor,
-                        fontWeight = FontWeight.SemiBold
+                        color = if (isSelected) TextMuted else DangerColor,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("tape_step_error_${step.variableName}")
                     )
                 }
             }
@@ -975,33 +1039,73 @@ private fun BottomDockedKeypadPanel(
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(color = Color(0x1FFFFFFF), thickness = 1.dp)
 
-            // Active Formula Display & Live Preview Bar
+            // Simplified Indicator & Action Bar (Formula text display removed; handled in-place in active card)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Target Badge
-                val isEditing = uiState.activeStepIndex != null
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isEditing) Color(0xFFFECA57) else AccentCyan)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                val isEditing = uiState.activeStepId != null || uiState.activeStepIndex != null
+                val activeStep = uiState.steps.find { it.id == uiState.activeStepId }
+                    ?: uiState.activeStepIndex?.let { uiState.steps.getOrNull(it) }
+
+                // Simplified Indicator: Tag saying "Editing R1" (or "Editing R{n}" / "New Step R{n}")
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isEditing) Color(0xFFFECA57).copy(alpha = 0.2f) else AccentCyanDim,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isEditing) Color(0xFFFECA57) else AccentCyan.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.testTag("tape_editing_indicator_tag")
                 ) {
-                    val badgeText = if (isEditing) "Edit R${uiState.activeStepIndex!! + 1}" else "R${uiState.steps.size + 1}"
-                    Text(
-                        text = badgeText,
-                        color = BgDark,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (isEditing) Color(0xFFFECA57) else AccentCyan)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val indicatorLabel = if (activeStep != null) {
+                            "Editing ${activeStep.variableName}"
+                        } else {
+                            "New Step R${uiState.steps.size + 1}"
+                        }
+                        Text(
+                            text = indicatorLabel,
+                            color = if (isEditing) Color(0xFFFECA57) else AccentCyan,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                if (isEditing) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onCancelEdit,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("cancel_edit_indicator_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cancel Editing",
+                            tint = TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
 
-                // Dedicated Tools Button in Formula Bar
+                Spacer(modifier = Modifier.weight(1f))
+
+                // Dedicated Tools Button
                 IconButton(
                     onClick = onOpenTools,
                     modifier = Modifier
@@ -1011,59 +1115,53 @@ private fun BottomDockedKeypadPanel(
                     Icon(
                         imageVector = Icons.Default.Science,
                         contentDescription = "Open Standalone Tools",
-                        tint = AccentCyan
+                        tint = AccentCyan,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
 
-                // Formula input display
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState(Int.MAX_VALUE))
+                // Calculate / Save Button
+                Button(
+                    onClick = onCalculateClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentCyan,
+                        contentColor = BgDark
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("calculate_save_indicator_button")
                 ) {
-                    val displayText = if (uiState.currentInput.isNotEmpty()) uiState.currentInput else "Enter formula..."
+                    Icon(
+                        imageVector = if (isEditing) Icons.Default.Save else Icons.Default.Calculate,
+                        contentDescription = null,
+                        tint = BgDark,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = displayText,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Medium,
-                            color = if (uiState.currentInput.isNotEmpty()) TextPrimary else TextMuted
-                        )
+                        text = if (isEditing) "Save Step" else "Calculate",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = BgDark
                     )
                 }
 
-                // Live Preview Badge
-                if (uiState.livePreview.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x2200D2D3))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "= ${uiState.livePreview}",
-                            color = AccentCyan,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
-
-                if (isEditing) {
-                    IconButton(onClick = onCancelEdit, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel Edit", tint = TextMuted)
-                    }
-                }
+                Spacer(modifier = Modifier.width(4.dp))
 
                 // Toggle keypad button
-                IconButton(onClick = onToggleKeypad, modifier = Modifier.size(32.dp)) {
+                IconButton(
+                    onClick = onToggleKeypad,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("toggle_keypad_button")
+                ) {
                     Icon(
                         imageVector = if (uiState.isKeypadExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
                         contentDescription = "Toggle Keypad",
-                        tint = TextSecondary
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

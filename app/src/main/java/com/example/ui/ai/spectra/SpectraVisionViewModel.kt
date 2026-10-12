@@ -423,7 +423,11 @@ class SpectraVisionViewModel(application: Application) : AndroidViewModel(applic
     }
 
     private fun callGeminiVisionApi(apiKey: String, base64Image: String, userPrompt: String): String {
-        val model = vault.getSelectedModel(AiProviderId.GEMINI).ifBlank { "gemini-3.8-flash" }
+        val rawModel = vault.getSelectedModel(AiProviderId.GEMINI)
+        val model = when (rawModel) {
+            "gemini-2.5-flash", "gemini-3.8-flash" -> "gemini-2.5-flash-image"
+            else -> if (rawModel.isBlank()) "gemini-2.5-flash-image" else rawModel
+        }
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
 
         val payload = JSONObject().apply {

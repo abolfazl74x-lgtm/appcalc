@@ -97,8 +97,24 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
     private val _isDirty = MutableStateFlow(false)
     val isDirty: StateFlow<Boolean> = _isDirty.asStateFlow()
 
+    private val _activeBlockId = MutableStateFlow<String?>(null)
+    val activeBlockId: StateFlow<String?> = _activeBlockId.asStateFlow()
+
+    private var isNoteLoaded = false
+    private var lastLoadedId: Int? = null
+
+    fun setActiveBlock(blockId: String?) {
+        _activeBlockId.value = blockId
+    }
+
     fun loadNote(id: Int) {
+        if (isNoteLoaded && lastLoadedId == id) {
+            return
+        }
+        isNoteLoaded = true
+        lastLoadedId = id
         _currentNoteId.value = id
+        _activeBlockId.value = null
         if (id != -1) {
             viewModelScope.launch {
                 val note = repository.getNoteById(id)
@@ -143,8 +159,35 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun updateBlockText(blockId: String, newText: String) {
+        _activeBlockId.value = blockId
         _blocks.value = _blocks.value.map {
             if (it.id == blockId) it.copy(textContent = newText) else it
+        }
+        _isDirty.value = true
+    }
+
+    /**
+     * Inserts a citation text into the note.
+     * Appends to the active text block if available, or the last text block,
+     * or creates a new text block.
+     */
+    fun insertCitation(citation: String, targetBlockId: String? = null) {
+        val currentBlocks = _blocks.value
+        val targetId = targetBlockId ?: _activeBlockId.value
+        val targetBlock = (targetId?.let { id -> currentBlocks.find { it.id == id && it.type == BlockType.TEXT } })
+            ?: currentBlocks.lastOrNull { it.type == BlockType.TEXT }
+
+        if (targetBlock != null) {
+            val updatedText = if (targetBlock.textContent.isBlank()) {
+                citation
+            } else {
+                "${targetBlock.textContent}\n$citation"
+            }
+            _blocks.value = currentBlocks.map {
+                if (it.id == targetBlock.id) it.copy(textContent = updatedText) else it
+            }
+        } else {
+            _blocks.value = currentBlocks + NoteBlock(type = BlockType.TEXT, textContent = citation)
         }
         _isDirty.value = true
     }
@@ -321,10 +364,14 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
                 _noteTimestamp.value = System.currentTimeMillis()
                 _blocks.value = listOf(NoteBlock(type = BlockType.TEXT))
                 _currentNoteId.value = -1
+                isNoteLoaded = false
+                lastLoadedId = null
                 
                 onDeleted()
             }
         } else {
+            isNoteLoaded = false
+            lastLoadedId = null
             onDeleted() // Just close if it was a new unsaved note
         }
     }
@@ -357,6 +404,8 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
                 _blocks.value = listOf(NoteBlock(type = BlockType.TEXT))
                 _currentNoteId.value = -1
                 _isDirty.value = false
+                isNoteLoaded = false
+                lastLoadedId = null
                 
                 onSaved()
             }

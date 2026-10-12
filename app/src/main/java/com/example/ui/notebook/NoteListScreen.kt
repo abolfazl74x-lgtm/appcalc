@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,6 +76,12 @@ fun NoteListScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("notebook_dashboard_quick_access")
+                    ) {
+                        Icon(Icons.Default.Home, contentDescription = "Main Dashboard", tint = PrimaryPurple)
+                    }
                     IconButton(onClick = { importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) {
                         Icon(Icons.Default.FileDownload, contentDescription = "Import Notes")
                     }

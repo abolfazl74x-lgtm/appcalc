@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * ViewModel managing calibration state, sample photos, interactive ROIs, and prediction
  * for 4-row pH indicator strips.
  */
-class PhAnalyzerViewModel(
+class PhAnalyzerViewModel @JvmOverloads constructor(
     application: android.app.Application,
     val numRows: Int = 4
 ) : androidx.lifecycle.AndroidViewModel(application) {
