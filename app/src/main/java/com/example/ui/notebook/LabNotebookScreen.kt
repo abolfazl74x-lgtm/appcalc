@@ -164,7 +164,7 @@ fun LabNotebookScreen(
         try {
             val file = File(context.filesDir, "camera_image_${System.currentTimeMillis()}.jpg")
             tempCameraFile = file
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             cameraLauncher.launch(uri)
         } catch (e: Exception) {
             Toast.makeText(context, "Unable to launch camera: ${e.localizedMessage ?: "Unknown error"}", Toast.LENGTH_SHORT).show()
@@ -213,6 +213,8 @@ fun LabNotebookScreen(
         onResult = { isGranted ->
             if (isGranted) {
                 viewModel.startRecording()
+            } else {
+                Toast.makeText(context, "Microphone permission is required to record audio", Toast.LENGTH_SHORT).show()
             }
         }
     )

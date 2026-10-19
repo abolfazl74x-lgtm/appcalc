@@ -79,6 +79,36 @@ object LuxExporter {
         }
     }
 
+    fun generateCsvString(measurements: List<LuxMeasurementEntity>): String {
+        val sb = StringBuilder()
+        // Header
+        sb.append("Sample Name,Illuminance (lx),Foot-candle (fc),Exposure Value (EV),Environment Category,Timestamp\n")
+        
+        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+
+        for (m in measurements) {
+            val dateStr = sdf.format(Date(m.timestamp))
+            
+            // Escape title if it contains commas or quotes
+            val escapedTitle = if (m.title.contains(",") || m.title.contains("\"")) {
+                "\"${m.title.replace("\"", "\"\"")}\""
+            } else {
+                m.title
+            }
+
+            val row = listOf(
+                escapedTitle,
+                String.format(Locale.US, "%.2f", m.lux),
+                String.format(Locale.US, "%.2f", m.footCandle),
+                String.format(Locale.US, "%.2f", m.exposureValue),
+                m.category,
+                dateStr
+            )
+            sb.append(row.joinToString(separator = ",")).append("\n")
+        }
+        return sb.toString()
+    }
+
     fun shareText(context: Context, text: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -92,7 +122,7 @@ object LuxExporter {
         try {
             val uri: Uri = FileProvider.getUriForFile(
                 context,
-                "${context.packageName}.provider",
+                "${context.packageName}.fileprovider",
                 file
             )
             val intent = Intent(Intent.ACTION_SEND).apply {

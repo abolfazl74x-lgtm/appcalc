@@ -259,7 +259,24 @@ val categories = listOf(
             CalculatorItem("Free Chemical Databases", "chemical_databases"),
             CalculatorItem("Solvent & Miscibility Guide", "solvent_miscibility"),
             CalculatorItem("EDS Peak Analyzer", "eds_analyzer"),
-            CalculatorItem("Structure Analyzer (JSME)", "structure_analyzer"),
+            CalculatorItem(
+                name = "Nanoparticle Analyzer",
+                route = "nanoparticle_analyzer",
+                icon = Icons.Default.Grain,
+                subtitle = "Distance-transform cluster separation, size distribution & tap-to-edit CV"
+            ),
+            CalculatorItem(
+                name = "ChemSketch Studio",
+                route = "chem_sketch",
+                icon = Icons.Default.Architecture,
+                subtitle = "92+ glassware, lab equipment, reaction arrows & schematic export"
+            ),
+            CalculatorItem(
+                name = "JSME Molecule Editor",
+                route = "structure_analyzer",
+                icon = Icons.Default.Hub,
+                subtitle = "Native 2D molecule sketcher, ring fusion, X-groups, SMILES & Molfile"
+            ),
             CalculatorItem("Material Analysis Recommender", "material_analysis")
         )
     ),
@@ -283,6 +300,18 @@ val categories = listOf(
         icon = Icons.Default.MenuBook,
         color = Color(0xFFF3E5F5),
         calculators = listOf(
+            CalculatorItem(
+                name = "JSME Molecule Editor",
+                route = "structure_analyzer",
+                icon = Icons.Default.Hub,
+                subtitle = "Native 2D molecule sketcher, ring fusion, FG coloring & SMILES"
+            ),
+            CalculatorItem(
+                name = "ChemSketch Studio",
+                route = "chem_sketch",
+                icon = Icons.Default.Architecture,
+                subtitle = "92+ glassware, equipment, reaction arrows & schematic canvas"
+            ),
             CalculatorItem("My Materials (Inventory)", "my_materials", icon = Icons.Default.Inventory2, subtitle = "Manage lab chemicals offline with PubChem CAS auto-fill"),
             CalculatorItem("Lab Notebook", "notebook", icon = Icons.Default.Book, subtitle = "Observations, rich text, voice notes & experimental protocol log"),
             CalculatorItem("Project Workflow Mind Map", "project_workflow", icon = Icons.Default.AccountTree, subtitle = "Interactive visual experiment protocol & flowchart canvas"),
@@ -299,7 +328,7 @@ val categories = listOf(
             CalculatorItem("ChronoLens Time-Lapse", "timelapse", icon = Icons.Default.Timelapse, subtitle = "Background interval camera, screen-off headless capture & MP4 stitcher"),
             CalculatorItem("Lux Meter", "lux_meter"),
             CalculatorItem("Voice Data Logger", "audio_logger"),
-            CalculatorItem("Digital Ruler", "digital_ruler")
+            CalculatorItem("Digital Ruler & Particle CV", "digital_ruler", icon = Icons.Default.Straighten, subtitle = "Scale bar calibration, caliper & TEM/SEM nanoparticle auto-measurement")
         )
     ),
     Category(
@@ -459,6 +488,16 @@ fun DashboardScreen(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search Tools",
+                            tint = PrimaryPurple
+                        )
+                    }
+                    IconButton(
+                        onClick = { onNavigateToCalculator("chem_sketch") },
+                        modifier = Modifier.testTag("btnChemSketch")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Architecture,
+                            contentDescription = "ChemSketch Studio",
                             tint = PrimaryPurple
                         )
                     }
@@ -995,7 +1034,8 @@ fun CategoryListScreen(
                                     text = calc.name,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = TextDark
+                                    color = TextDark,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (calc.badge != null) {
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -1008,6 +1048,7 @@ fun CategoryListScreen(
                                             color = if (calc.isComingSoon) Color(0xFF7C3AED) else Color(0xFF2E7D32),
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }

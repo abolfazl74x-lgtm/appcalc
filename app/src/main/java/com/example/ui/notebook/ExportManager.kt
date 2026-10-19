@@ -21,7 +21,7 @@ class ExportManager(private val context: Context) {
 
         return FileProvider.getUriForFile(
             context,
-            "${context.packageName}.provider",
+            "${context.packageName}.fileprovider",
             file
         )
     }

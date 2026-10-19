@@ -142,13 +142,15 @@ data class StandaloneLabTool(
 )
 
 val STANDALONE_LAB_TOOLS = listOf(
+    // 1. Solutions (12 tools)
     StandaloneLabTool(
         id = "molarity",
         title = "Molarity Calculator",
         subtitle = "Mass / (MW × Vol) → Molarity formula",
         route = "molarity_calculator?importMode=true",
         icon = Icons.Default.Science,
-        testTag = "tool_item_molarity"
+        testTag = "tool_item_molarity",
+        category = "Solutions"
     ),
     StandaloneLabTool(
         id = "dilution",
@@ -156,7 +158,8 @@ val STANDALONE_LAB_TOOLS = listOf(
         subtitle = "Concentration & volume serial/stock dilution",
         route = "solution_dilution?importMode=true",
         icon = Icons.Default.WaterDrop,
-        testTag = "tool_item_dilution"
+        testTag = "tool_item_dilution",
+        category = "Solutions"
     ),
     StandaloneLabTool(
         id = "species_conc",
@@ -164,7 +167,8 @@ val STANDALONE_LAB_TOOLS = listOf(
         subtitle = "Liquid stock & solid salt preparation",
         route = "species_concentration?importMode=true",
         icon = Icons.Default.Biotech,
-        testTag = "tool_item_species_conc"
+        testTag = "tool_item_species_conc",
+        category = "Solutions"
     ),
     StandaloneLabTool(
         id = "normality",
@@ -172,7 +176,8 @@ val STANDALONE_LAB_TOOLS = listOf(
         subtitle = "Equivalent weight & n-factor calculation",
         route = "normality?importMode=true",
         icon = Icons.Default.Scale,
-        testTag = "tool_item_normality"
+        testTag = "tool_item_normality",
+        category = "Solutions"
     ),
     StandaloneLabTool(
         id = "concentration",
@@ -180,7 +185,26 @@ val STANDALONE_LAB_TOOLS = listOf(
         subtitle = "Convert M, mM, µM, g/L, mg/L, %, ppm",
         route = "concentration?importMode=true",
         icon = Icons.Default.Transform,
-        testTag = "tool_item_concentration"
+        testTag = "tool_item_concentration",
+        category = "Solutions"
+    ),
+    StandaloneLabTool(
+        id = "buffer_ph",
+        title = "Buffer pH Calculator",
+        subtitle = "Henderson-Hasselbalch buffer calculations",
+        route = "buffer_ph?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_buffer_ph",
+        category = "Solutions"
+    ),
+    StandaloneLabTool(
+        id = "molality",
+        title = "Molality Calculator",
+        subtitle = "Moles of solute per kilogram solvent",
+        route = "molality?importMode=true",
+        icon = Icons.Default.Scale,
+        testTag = "tool_item_molality",
+        category = "Solutions"
     ),
     StandaloneLabTool(
         id = "salt_dissolution",
@@ -188,15 +212,55 @@ val STANDALONE_LAB_TOOLS = listOf(
         subtitle = "Acid/Base counter-ion & neutralizer balance",
         route = "salt_dissolution?importMode=true",
         icon = Icons.Default.Grain,
-        testTag = "tool_item_salt_dissolution"
+        testTag = "tool_item_salt_dissolution",
+        category = "Solutions"
     ),
+    StandaloneLabTool(
+        id = "solubility_predictor",
+        title = "Solubility Predictor",
+        subtitle = "Aqueous solubility and precipitation rules",
+        route = "solubility_predictor?importMode=true",
+        icon = Icons.Default.WaterDrop,
+        testTag = "tool_item_solubility_predictor",
+        category = "Solutions"
+    ),
+    StandaloneLabTool(
+        id = "ph_h_ion",
+        title = "pH & H+ Ion Concentration",
+        subtitle = "pH, pOH, [H+], and [OH-] calculations",
+        route = "ph_h_ion?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_ph_h_ion",
+        category = "Solutions"
+    ),
+    StandaloneLabTool(
+        id = "pka",
+        title = "pKa & Ka Calculator",
+        subtitle = "Acid dissociation constants and ionization",
+        route = "pka?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_pka",
+        category = "Solutions"
+    ),
+    StandaloneLabTool(
+        id = "serial_dilution",
+        title = "Serial Dilution Calculator",
+        subtitle = "Geometric series & microplate dilution",
+        route = "serial_dilution?importMode=true",
+        icon = Icons.Default.Transform,
+        testTag = "tool_item_serial_dilution",
+        category = "Solutions"
+    ),
+
+    // 2. Reactions (10 tools)
     StandaloneLabTool(
         id = "universal_stoichiometry",
         title = "Universal Stoichiometry",
         subtitle = "Grams, moles, atoms stoichiometric conversion",
         route = "universal_stoichiometry?importMode=true",
         icon = Icons.Default.AutoMode,
-        testTag = "tool_item_stoichiometry"
+        testTag = "tool_item_stoichiometry",
+        category = "Reactions"
     ),
     StandaloneLabTool(
         id = "molar_mass",
@@ -204,7 +268,486 @@ val STANDALONE_LAB_TOOLS = listOf(
         subtitle = "Formula weight & elemental breakdown",
         route = "molar_mass?importMode=true",
         icon = Icons.Default.Calculate,
-        testTag = "tool_item_molar_mass"
+        testTag = "tool_item_molar_mass",
+        category = "Reactions"
+    ),
+    StandaloneLabTool(
+        id = "titration",
+        title = "Titration Calculator",
+        subtitle = "Equivalence point & neutralization volume",
+        route = "titration?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_titration",
+        category = "Reactions"
+    ),
+    StandaloneLabTool(
+        id = "percent_yield",
+        title = "Percent Yield Calculator",
+        subtitle = "Theoretical yield & limiting reactant",
+        route = "percent_yield?importMode=true",
+        icon = Icons.Default.Scale,
+        testTag = "tool_item_percent_yield",
+        category = "Reactions"
+    ),
+    StandaloneLabTool(
+        id = "chemical_equation_balancer",
+        title = "Equation Balancer",
+        subtitle = "Balance stoichiometric coefficients",
+        route = "chemical_equation_balancer?importMode=true",
+        icon = Icons.Default.AutoMode,
+        testTag = "tool_item_chemical_equation_balancer",
+        category = "Reactions"
+    ),
+    StandaloneLabTool(
+        id = "molar_mass_gas",
+        title = "Molar Mass of Gas",
+        subtitle = "Ideal gas law PV=nRT density and MW",
+        route = "molar_mass_gas?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_molar_mass_gas",
+        category = "Reactions"
+    ),
+    StandaloneLabTool(
+        id = "atom_economy",
+        title = "Atom Economy Calculator",
+        subtitle = "Green chemistry atom utilization metric",
+        route = "atom_economy?importMode=true",
+        icon = Icons.Default.AutoMode,
+        testTag = "tool_item_atom_economy",
+        category = "Reactions"
+    ),
+    StandaloneLabTool(
+        id = "ton_tof",
+        title = "Catalyst TON & TOF",
+        subtitle = "Turnover number and frequency",
+        route = "ton_tof?importMode=true",
+        icon = Icons.Default.AutoMode,
+        testTag = "tool_item_ton_tof",
+        category = "Reactions"
+    ),
+    StandaloneLabTool(
+        id = "limiting_reactant",
+        title = "Limiting Reactant Finder",
+        subtitle = "Identify excess and limiting reagents",
+        route = "percent_yield?importMode=true",
+        icon = Icons.Default.Scale,
+        testTag = "tool_item_limiting_reactant",
+        category = "Reactions"
+    ),
+    StandaloneLabTool(
+        id = "ppm_molarity",
+        title = "PPM to Molarity",
+        subtitle = "Parts per million to molar concentration",
+        route = "ppm_molarity?importMode=true",
+        icon = Icons.Default.Transform,
+        testTag = "tool_item_ppm_molarity",
+        category = "Reactions"
+    ),
+
+    // 3. Physical Chemistry (8 tools)
+    StandaloneLabTool(
+        id = "chemical_kinetics",
+        title = "Chemical Kinetics",
+        subtitle = "Arrhenius equation, rate laws & half-life",
+        route = "chemical_kinetics?importMode=true",
+        icon = Icons.Default.AutoMode,
+        testTag = "tool_item_chemical_kinetics",
+        category = "Physical"
+    ),
+    StandaloneLabTool(
+        id = "thermodynamics",
+        title = "Thermodynamics & Equilibrium",
+        subtitle = "Gibbs free energy, enthalpy & entropy",
+        route = "thermodynamics?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_thermodynamics",
+        category = "Physical"
+    ),
+    StandaloneLabTool(
+        id = "colligative_properties",
+        title = "Colligative Properties",
+        subtitle = "Boiling elevation, freezing depression & osmosis",
+        route = "colligative_properties?importMode=true",
+        icon = Icons.Default.WaterDrop,
+        testTag = "tool_item_colligative_properties",
+        category = "Physical"
+    ),
+    StandaloneLabTool(
+        id = "beer_lambert",
+        title = "Beer-Lambert Law",
+        subtitle = "Absorbance, path length & molar extinction",
+        route = "beer_lambert?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_beer_lambert",
+        category = "Physical"
+    ),
+    StandaloneLabTool(
+        id = "electrochemistry",
+        title = "Electrochemistry (Nernst)",
+        subtitle = "Cell potential & redox equilibrium",
+        route = "electrochemistry?importMode=true",
+        icon = Icons.Default.AutoMode,
+        testTag = "tool_item_electrochemistry",
+        category = "Physical"
+    ),
+    StandaloneLabTool(
+        id = "real_gases",
+        title = "Real Gases (Van der Waals)",
+        subtitle = "Non-ideal gas compression factor",
+        route = "real_gases?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_real_gases",
+        category = "Physical"
+    ),
+    StandaloneLabTool(
+        id = "osmotic_pressure",
+        title = "Osmotic Pressure Calculator",
+        subtitle = "van 't Hoff equation for solution pressure",
+        route = "colligative_properties?importMode=true",
+        icon = Icons.Default.WaterDrop,
+        testTag = "tool_item_osmotic_pressure",
+        category = "Physical"
+    ),
+    StandaloneLabTool(
+        id = "kinetics_arrhenius",
+        title = "Arrhenius Activation Energy",
+        subtitle = "Temperature dependence of rate constant",
+        route = "chemical_kinetics?importMode=true",
+        icon = Icons.Default.AutoMode,
+        testTag = "tool_item_kinetics_arrhenius",
+        category = "Physical"
+    ),
+
+    // 4. Spectroscopy & Analysis (10 tools)
+    StandaloneLabTool(
+        id = "nmr_analyzer",
+        title = "1H NMR Peak Analyzer",
+        subtitle = "Proton chemical shift & multiplet assignment",
+        route = "nmr_analyzer?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_nmr_analyzer",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "carbon_nmr_analyzer",
+        title = "13C NMR Analyzer",
+        subtitle = "Carbon-13 chemical shift tables & DEPT",
+        route = "carbon_nmr_analyzer?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_carbon_nmr_analyzer",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "heteroatom_nmr_analyzer",
+        title = "31P & 19F NMR Analyzer",
+        subtitle = "Heteroatom chemical shifts & coupling",
+        route = "heteroatom_nmr_analyzer?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_heteroatom_nmr_analyzer",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "ir_lookup",
+        title = "IR Frequency Lookup",
+        subtitle = "Vibrational functional group frequencies",
+        route = "ir_lookup?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_ir_lookup",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "raman_analyzer",
+        title = "Raman Peak Analyzer",
+        subtitle = "Raman vibrational shift database",
+        route = "raman_analyzer?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_raman_analyzer",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "structure_analyzer",
+        title = "ChemSketch Structure Analyzer",
+        subtitle = "2D molecule drawing, SMILES & PubChem lookup",
+        route = "structure_analyzer?importMode=true",
+        icon = Icons.Default.Edit,
+        testTag = "tool_item_structure_analyzer",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "eds_analyzer",
+        title = "EDS X-Ray Microanalysis",
+        subtitle = "Energy-dispersive spectroscopy peak ID",
+        route = "eds_analyzer?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_eds_analyzer",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "solvent_miscibility",
+        title = "Solvent Miscibility & Polarity",
+        subtitle = "Dielectric constant & phase compatibility",
+        route = "solvent_miscibility?importMode=true",
+        icon = Icons.Default.WaterDrop,
+        testTag = "tool_item_solvent_miscibility",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "material_analysis",
+        title = "Material Characterization Recommender",
+        subtitle = "XRD, TEM, SEM, AFM, TGA selection guide",
+        route = "material_analysis?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_material_analysis",
+        category = "Spectroscopy"
+    ),
+    StandaloneLabTool(
+        id = "chemical_databases",
+        title = "Chemical Databases Hub",
+        subtitle = "PubChem, ChemSpider, NIST quick access",
+        route = "chemical_databases?importMode=true",
+        icon = Icons.Default.Folder,
+        testTag = "tool_item_chemical_databases",
+        category = "Spectroscopy"
+    ),
+
+    // 5. Safety (8 tools)
+    StandaloneLabTool(
+        id = "offline_sds",
+        title = "Offline SDS Library",
+        subtitle = "Safety Data Sheets & hazard statements",
+        route = "offline_sds?importMode=true",
+        icon = Icons.Default.Folder,
+        testTag = "tool_item_offline_sds",
+        category = "Safety"
+    ),
+    StandaloneLabTool(
+        id = "chemical_incompatibility",
+        title = "Chemical Incompatibility Matrix",
+        subtitle = "Hazardous mixing matrix & storage segregation",
+        route = "chemical_incompatibility?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_chemical_incompatibility",
+        category = "Safety"
+    ),
+    StandaloneLabTool(
+        id = "emergency_first_aid",
+        title = "Emergency First Aid Guide",
+        subtitle = "Chemical burns, splashes & eyewash steps",
+        route = "emergency_first_aid?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_emergency_first_aid",
+        category = "Safety"
+    ),
+    StandaloneLabTool(
+        id = "nfpa_704",
+        title = "NFPA 704 Diamond Guide",
+        subtitle = "Health, flammability & instability codes",
+        route = "nfpa_704?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_nfpa_704",
+        category = "Safety"
+    ),
+    StandaloneLabTool(
+        id = "ghs_symbols",
+        title = "GHS Hazard Symbols",
+        subtitle = "Standard pictograms & risk phrases",
+        route = "ghs_symbols?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_ghs_symbols",
+        category = "Safety"
+    ),
+    StandaloneLabTool(
+        id = "labware_cleaning",
+        title = "Labware Cleaning Protocols",
+        subtitle = "Acid bath, base bath & piranha safety",
+        route = "labware_cleaning_guide?importMode=true",
+        icon = Icons.Default.Clear,
+        testTag = "tool_item_labware_cleaning",
+        category = "Safety"
+    ),
+    StandaloneLabTool(
+        id = "waste_disposal",
+        title = "Hazardous Waste Classification",
+        subtitle = "Aqueous, halogenated & heavy metal waste",
+        route = "chemical_incompatibility?importMode=true",
+        icon = Icons.Default.Delete,
+        testTag = "tool_item_waste_disposal",
+        category = "Safety"
+    ),
+    StandaloneLabTool(
+        id = "spill_neutralization",
+        title = "Chemical Spill Neutralization",
+        subtitle = "Neutralizing acid and base spills safely",
+        route = "emergency_first_aid?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_spill_neutralization",
+        category = "Safety"
+    ),
+
+    // 6. Hardware & Reference (9 tools)
+    StandaloneLabTool(
+        id = "unit_converter",
+        title = "Scientific Unit Converter",
+        subtitle = "Pressure, temperature, volume & energy units",
+        route = "unit_converter?importMode=true",
+        icon = Icons.Default.Transform,
+        testTag = "tool_item_unit_converter",
+        category = "Hardware & Ref"
+    ),
+    StandaloneLabTool(
+        id = "periodic_table",
+        title = "Interactive Periodic Table",
+        subtitle = "Elements, electron configurations & weights",
+        route = "periodic_table?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_periodic_table",
+        category = "Hardware & Ref"
+    ),
+    StandaloneLabTool(
+        id = "lab_calc_sheet",
+        title = "Lab Calc Sheet",
+        subtitle = "Mini laboratory spreadsheet and CSV export",
+        route = "lab_calc_sheet?importMode=true",
+        icon = Icons.Default.Calculate,
+        testTag = "tool_item_lab_calc_sheet",
+        category = "Hardware & Ref"
+    ),
+    StandaloneLabTool(
+        id = "ph_strip_analyzer",
+        title = "4-Row pH Strip Analyzer",
+        subtitle = "Camera colorimetric pH estimation",
+        route = "ph_strip_analyzer?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_ph_strip_analyzer",
+        category = "Hardware & Ref"
+    ),
+    StandaloneLabTool(
+        id = "color_meter",
+        title = "Colorimeter & Color Extractor",
+        subtitle = "RGB, CIELAB & absorbance extraction",
+        route = "color_meter?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_color_meter",
+        category = "Hardware & Ref"
+    ),
+    StandaloneLabTool(
+        id = "color_difference",
+        title = "Color Difference (Delta E)",
+        subtitle = "CIELAB Delta E comparison for sample QC",
+        route = "color_difference?importMode=true",
+        icon = Icons.Default.Science,
+        testTag = "tool_item_color_difference",
+        category = "Hardware & Ref"
+    ),
+    StandaloneLabTool(
+        id = "calibration_curve",
+        title = "Calibration Curve Regression",
+        subtitle = "Linear regression slope, intercept & LOD/LOQ",
+        route = "calibration_curve?importMode=true",
+        icon = Icons.Default.Calculate,
+        testTag = "tool_item_calibration_curve",
+        category = "Hardware & Ref"
+    ),
+    StandaloneLabTool(
+        id = "stopwatch",
+        title = "Multi-Step Lab Stopwatch",
+        subtitle = "Precision reaction timing and lap recording",
+        route = "stopwatch?importMode=true",
+        icon = Icons.Default.History,
+        testTag = "tool_item_stopwatch",
+        category = "Hardware & Ref"
+    ),
+    StandaloneLabTool(
+        id = "multitimer",
+        title = "Lab Multi-Timer",
+        subtitle = "Simultaneous reaction and incubation alerts",
+        route = "multitimer?importMode=true",
+        icon = Icons.Default.History,
+        testTag = "tool_item_multitimer",
+        category = "Hardware & Ref"
+    ),
+
+    // 7. Research & AI (8 tools)
+    StandaloneLabTool(
+        id = "voice_lab_copilot",
+        title = "Voice Lab Copilot",
+        subtitle = "Hands-free voice note logger and assistant",
+        route = "voice-lab-copilot?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_voice_copilot",
+        category = "Research & AI"
+    ),
+    StandaloneLabTool(
+        id = "spectra_vision_analyzer",
+        title = "Spectra Vision AI Analyzer",
+        subtitle = "Multimodal AI spectrum interpretation",
+        route = "spectra-vision-analyzer?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_spectra_vision",
+        category = "Research & AI"
+    ),
+    StandaloneLabTool(
+        id = "digital_ruler",
+        title = "Digital Ruler & Particle CV",
+        subtitle = "Scale bar calibration and nanoparticle auto-size",
+        route = "digital_ruler?importMode=true",
+        icon = Icons.Default.Scale,
+        testTag = "tool_item_digital_ruler",
+        category = "Research & AI"
+    ),
+    StandaloneLabTool(
+        id = "nanoparticle_analyzer",
+        title = "TEM/SEM Nanoparticle Analyzer",
+        subtitle = "Cluster separation & size distribution CV",
+        route = "nanoparticle_analyzer?importMode=true",
+        icon = Icons.Default.Grain,
+        testTag = "tool_item_nanoparticle_analyzer",
+        category = "Research & AI"
+    ),
+    StandaloneLabTool(
+        id = "my_materials",
+        title = "My Materials Chemical Inventory",
+        subtitle = "Offline inventory with PubChem CAS auto-fill",
+        route = "my_materials?importMode=true",
+        icon = Icons.Default.Folder,
+        testTag = "tool_item_my_materials",
+        category = "Research & AI"
+    ),
+    StandaloneLabTool(
+        id = "notebook",
+        title = "Electronic Lab Notebook (ELN)",
+        subtitle = "Markdown records, observations & protocol logs",
+        route = "notebook?importMode=true",
+        icon = Icons.Default.Edit,
+        testTag = "tool_item_notebook",
+        category = "Research & AI"
+    ),
+    StandaloneLabTool(
+        id = "project_workflow",
+        title = "Project Workflow Mind Map",
+        subtitle = "Visual flowchart protocol milestones & canvas",
+        route = "project_workflow?importMode=true",
+        icon = Icons.Default.AutoMode,
+        testTag = "tool_item_project_workflow",
+        category = "Research & AI"
+    ),
+    StandaloneLabTool(
+        id = "scientific_reference_center",
+        title = "Scientific Reference Center",
+        subtitle = "PDF ingestion, DOI search & citation manager",
+        route = "scientific_reference_center?importMode=true",
+        icon = Icons.Default.Folder,
+        testTag = "tool_item_reference_center",
+        category = "Research & AI"
+    ),
+    StandaloneLabTool(
+        id = "chem_sketch",
+        title = "ChemSketch Studio",
+        subtitle = "92+ glassware, equipment & schematic canvas",
+        route = "chem_sketch?importMode=true",
+        icon = Icons.Default.Build,
+        testTag = "tool_item_chem_sketch",
+        category = "Reference"
     )
 )
 
@@ -497,30 +1040,6 @@ fun SmartTapeCalculatorScreen(
                         }
                     }
                 }
-
-                // Clean Expanding Floating Action Button (FAB) for Standalone Chemistry Tools
-                ExtendedFloatingActionButton(
-                    onClick = { showToolsBottomSheet = true },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Science,
-                            contentDescription = null,
-                            tint = BgDark
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "Lab Tools",
-                            fontWeight = FontWeight.Bold,
-                            color = BgDark
-                        )
-                    },
-                    containerColor = AccentCyan,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(16.dp)
-                        .testTag("smart_tape_fab_tools")
-                )
             }
 
             // Bottom Docked Panel: Active Formula Bar & Scientific Keypad
@@ -1105,7 +1624,7 @@ private fun BottomDockedKeypadPanel(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // Dedicated Tools Button
+                // Dedicated Tools Button (Flask icon)
                 IconButton(
                     onClick = onOpenTools,
                     modifier = Modifier
@@ -1117,34 +1636,6 @@ private fun BottomDockedKeypadPanel(
                         contentDescription = "Open Standalone Tools",
                         tint = AccentCyan,
                         modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
-                // Calculate / Save Button
-                Button(
-                    onClick = onCalculateClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AccentCyan,
-                        contentColor = BgDark
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("calculate_save_indicator_button")
-                ) {
-                    Icon(
-                        imageVector = if (isEditing) Icons.Default.Save else Icons.Default.Calculate,
-                        contentDescription = null,
-                        tint = BgDark,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (isEditing) "Save Step" else "Calculate",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = BgDark
                     )
                 }
 

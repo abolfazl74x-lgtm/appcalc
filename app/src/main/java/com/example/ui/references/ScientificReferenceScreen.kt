@@ -746,6 +746,7 @@ fun ReferenceCard(
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .wrapContentHeight()
             .testTag("ref_paper_card_${paper.id}")
             .then(
                 if (selectionMode) {
@@ -760,64 +761,65 @@ fun ReferenceCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .wrapContentHeight()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Paper Title
-            Text(
-                text = paper.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Authors Row
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Person,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
+            // Header: Title, Authors, Citation
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Paper Title
                 Text(
-                    text = paper.authors.ifBlank { "Unknown Author" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    text = paper.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
 
-            // Journal & Citation details line (e.g. Biomaterials, Vol. 328, pp. 920-934)
-            val citation = remember(paper.journal, paper.volume, paper.issue, paper.pagesRange, paper.year) {
-                buildString {
-                    if (paper.journal.isNotBlank()) append(paper.journal)
-                    if (paper.volume.isNotBlank()) append(", Vol. ").append(paper.volume)
-                    if (paper.issue.isNotBlank()) append(" (${paper.issue})")
-                    if (paper.pagesRange.isNotBlank()) append(", pp. ").append(paper.pagesRange)
-                    if (paper.year.isNotBlank() && paper.journal.isNotBlank()) append(" (${paper.year})")
+                // Authors Row
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = paper.authors.ifBlank { "Unknown Author" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-            }
-            if (citation.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = citation,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+
+                // Journal & Citation details line (e.g. Biomaterials, Vol. 328, pp. 920-934)
+                val citation = remember(paper.journal, paper.volume, paper.issue, paper.pagesRange, paper.year) {
+                    buildString {
+                        if (paper.journal.isNotBlank()) append(paper.journal)
+                        if (paper.volume.isNotBlank()) append(", Vol. ").append(paper.volume)
+                        if (paper.issue.isNotBlank()) append(" (${paper.issue})")
+                        if (paper.pagesRange.isNotBlank()) append(", pp. ").append(paper.pagesRange)
+                        if (paper.year.isNotBlank() && paper.journal.isNotBlank()) append(" (${paper.year})")
+                    }
+                }
+                if (citation.isNotBlank()) {
+                    Text(
+                        text = citation,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             // Expandable Abstract Section
             var isAbstractExpanded by remember { mutableStateOf(false) }
             if (paper.abstractText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                     shape = RoundedCornerShape(8.dp),
@@ -865,9 +867,8 @@ fun ReferenceCard(
 
             // Keywords Badges Row
             if (paper.keywords.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
                 val keywordsList = remember(paper.keywords) {
-                    paper.keywords.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    paper.keywords.split(",", "·").map { it.trim() }.filter { it.isNotBlank() }
                 }
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -893,7 +894,6 @@ fun ReferenceCard(
             // Mendeley-Style Column of Page Matches with "Page {N}" / "Overview" Badges
             // =================================================================
             if (pageMatches.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -958,8 +958,6 @@ fun ReferenceCard(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
 
             // Badges Row: Year, Folder, and Document Format
             Row(
@@ -1071,15 +1069,15 @@ fun ReferenceCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            Spacer(modifier = Modifier.height(8.dp))
 
             // Card Action Buttons
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
             ) {
                 // Move Folder Button
                 TextButton(

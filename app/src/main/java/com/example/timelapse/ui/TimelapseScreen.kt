@@ -1,6 +1,7 @@
 package com.example.timelapse.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -115,7 +118,19 @@ fun TimelapseScreen(
         viewModel.checkSystemSettings()
     }
 
-    // Auto-refresh past sessions and system settings when screen becomes active
+    // Auto-refresh past sessions and system settings when screen resumes or becomes active
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.checkSystemSettings()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.checkSystemSettings()
         viewModel.loadPastSessions()
@@ -273,26 +288,38 @@ fun TimelapseScreen(
                 }
             }
 
-            // Background Reliability & Battery Card
-            item {
-                BatteryOptimizationCard(
-                    isIgnored = isBatteryOptimizationIgnored,
-                    canScheduleExactAlarms = canScheduleExactAlarms,
-                    onRequestIgnoreBattery = {
-                        try {
-                            batterySettingsLauncher.launch(viewModel.createRequestBatteryOptimizationIntent())
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Could not open battery settings", Toast.LENGTH_SHORT).show()
+            // Background Reliability & Battery Card (hidden when already exempted from battery optimization)
+            if (!isBatteryOptimizationIgnored) {
+                item {
+                    BatteryOptimizationCard(
+                        isIgnored = isBatteryOptimizationIgnored,
+                        canScheduleExactAlarms = canScheduleExactAlarms,
+                        onRequestIgnoreBattery = {
+                            try {
+                                batterySettingsLauncher.launch(viewModel.createRequestBatteryOptimizationIntent())
+                            } catch (e: ActivityNotFoundException) {
+                                try {
+                                    batterySettingsLauncher.launch(viewModel.createFallbackBatteryOptimizationIntent())
+                                } catch (fallbackEx: Exception) {
+                                    Toast.makeText(context, "Could not open battery settings", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (e: Exception) {
+                                try {
+                                    batterySettingsLauncher.launch(viewModel.createFallbackBatteryOptimizationIntent())
+                                } catch (fallbackEx: Exception) {
+                                    Toast.makeText(context, "Could not open battery settings: ${e.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onRequestExactAlarms = {
+                            try {
+                                exactAlarmSettingsLauncher.launch(viewModel.createRequestExactAlarmIntent())
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Could not open alarm settings", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                    },
-                    onRequestExactAlarms = {
-                        try {
-                            exactAlarmSettingsLauncher.launch(viewModel.createRequestExactAlarmIntent())
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Could not open alarm settings", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                )
+                    )
+                }
             }
 
             // Stitching Status Banner
@@ -779,14 +806,27 @@ private fun PastSessionItem(
     }
 }
 
+private fun getFileProviderUri(context: Context, file: File): Uri {
+    return try {
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    } catch (e: Exception) {
+        FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+    }
+}
+
 private fun playVideoFile(context: Context, videoFile: File) {
     try {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", videoFile)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "video/mp4")
+        val videoUri = getFileProviderUri(context, videoFile)
+        val playIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(videoUri, "video/mp4")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Play Time-Lapse Video"))
+        val chooser = Intent.createChooser(playIntent, "Play Time-Lapse Video").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(chooser)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "No video player found", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
         Toast.makeText(context, "No video player available: ${e.message}", Toast.LENGTH_SHORT).show()
     }
@@ -794,14 +834,19 @@ private fun playVideoFile(context: Context, videoFile: File) {
 
 private fun shareVideoFile(context: Context, videoFile: File) {
     try {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", videoFile)
-        val intent = Intent(Intent.ACTION_SEND).apply {
+        val videoUri = getFileProviderUri(context, videoFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "video/mp4"
-            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_STREAM, videoUri)
             putExtra(Intent.EXTRA_SUBJECT, "ChronoLens Time-Lapse: ${videoFile.name}")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Share Time-Lapse Video"))
+        val chooser = Intent.createChooser(shareIntent, "Share Time-Lapse Video").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(chooser)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "No sharing app found", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
         Toast.makeText(context, "Could not share video: ${e.message}", Toast.LENGTH_SHORT).show()
     }

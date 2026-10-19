@@ -101,7 +101,7 @@ object MindMapPdfExporter {
                 writeMindMapToStream(outputStream, rootNode, projectName)
             }
 
-            val authority = com.example.BuildConfig.APPLICATION_ID + ".provider"
+            val authority = "${context.packageName}.fileprovider"
             try {
                 FileProvider.getUriForFile(context, authority, pdfFile)
             } catch (e: Exception) {

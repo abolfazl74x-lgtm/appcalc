@@ -243,41 +243,54 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun startRecording() {
-        val context = getApplication<Application>()
-        val fileName = "lab_audio_${System.currentTimeMillis()}.m4a"
-        val outputFile = File(context.filesDir, fileName)
-        currentOutputFile = outputFile
+        try {
+            val context = getApplication<Application>()
+            val fileName = "lab_audio_${System.currentTimeMillis()}.m4a"
+            val outputFile = File(context.filesDir, fileName)
+            currentOutputFile = outputFile
 
-        mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(context)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
-        }.apply {
-            setAudioSource(MediaRecorder.AudioSource.MIC)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setAudioEncodingBitRate(128000)
-            setAudioSamplingRate(44100)
-            setOutputFile(outputFile.absolutePath)
-            prepare()
-            start()
-        }
-
-        _recordingState.value = RecordingState.RECORDING
-        _recordingSeconds.value = 0
-        timerJob = viewModelScope.launch {
-            while (true) {
-                delay(1000)
-                _recordingSeconds.value += 1
+            mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(128000)
+                setAudioSamplingRate(44100)
+                setOutputFile(outputFile.absolutePath)
+                prepare()
+                start()
             }
+
+            _recordingState.value = RecordingState.RECORDING
+            _recordingSeconds.value = 0
+            timerJob = viewModelScope.launch {
+                while (true) {
+                    delay(1000)
+                    _recordingSeconds.value += 1
+                }
+            }
+        } catch (e: Exception) {
+            _recordingState.value = RecordingState.IDLE
+            try {
+                mediaRecorder?.release()
+            } catch (_: Exception) {}
+            mediaRecorder = null
+            timerJob?.cancel()
+            timerJob = null
         }
     }
 
     fun stopRecording() {
-        mediaRecorder?.apply {
-            stop()
-            release()
+        try {
+            mediaRecorder?.apply {
+                stop()
+                release()
+            }
+        } catch (_: Exception) {
         }
         mediaRecorder = null
         timerJob?.cancel()
@@ -285,7 +298,9 @@ class LabNotebookViewModel(application: Application) : AndroidViewModel(applicat
         _recordingState.value = RecordingState.IDLE
         
         currentOutputFile?.let {
-            addMediaBlock(BlockType.AUDIO, it.toURI().toString())
+            if (it.exists() && it.length() > 0) {
+                addMediaBlock(BlockType.AUDIO, it.toURI().toString())
+            }
         }
     }
 

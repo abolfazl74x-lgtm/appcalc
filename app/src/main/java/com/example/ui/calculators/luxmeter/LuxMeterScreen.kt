@@ -21,6 +21,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.db.LuxMeasurementEntity
@@ -48,6 +53,24 @@ fun LuxMeterScreen(
 
     var editingMeasurement by remember { mutableStateOf<LuxMeasurementEntity?>(null) }
     var tempRenameTitle by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
+    var csvContentToExport by remember { mutableStateOf("") }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        uri?.let { targetUri ->
+            try {
+                context.contentResolver.openOutputStream(targetUri)?.use { outputStream ->
+                    outputStream.write(csvContentToExport.toByteArray())
+                }
+                Toast.makeText(context, "CSV Exported Successfully", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Export Failed: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -150,8 +173,6 @@ fun LuxMeterScreen(
                 actions = {
                     if (measurements.isNotEmpty()) {
                         var expanded by remember { mutableStateOf(false) }
-                        val context = androidx.compose.ui.platform.LocalContext.current
-                        val coroutineScope = rememberCoroutineScope()
                         
                         Box {
                             IconButton(onClick = { expanded = true }) {
@@ -173,12 +194,9 @@ fun LuxMeterScreen(
                                     text = { Text("Export CSV") },
                                     onClick = {
                                         expanded = false
-                                        coroutineScope.launch {
-                                            val result = com.example.ui.calculators.luxmeter.export.LuxExporter.generateCsvFile(context, measurements)
-                                            result.onSuccess { file ->
-                                                com.example.ui.calculators.luxmeter.export.LuxExporter.shareFile(context, file)
-                                            }
-                                        }
+                                        val csvContent = com.example.ui.calculators.luxmeter.export.LuxExporter.generateCsvString(measurements)
+                                        csvContentToExport = csvContent
+                                        exportLauncher.launch("LuxMeter_Export_${System.currentTimeMillis()}.csv")
                                     }
                                 )
                             }

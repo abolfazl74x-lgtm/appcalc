@@ -860,7 +860,22 @@ fun LabCalculatorApp() {
         }
         
         // Stubs for other calculators
-        composable("structure_analyzer") {
+        composable(
+            route = "structure_analyzer?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) {
+            val viewModel: StructureAnalyzerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            StructureAnalyzerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("jsme") {
             val viewModel: StructureAnalyzerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
             StructureAnalyzerScreen(
                 viewModel = viewModel,
@@ -1363,6 +1378,31 @@ fun LabCalculatorApp() {
         }
         composable("digital_ruler") {
             com.example.ui.calculators.ruler.DigitalRulerScreen(
+                onBack = { navController.navigateUp() },
+                initialAutoMeasure = false
+            )
+        }
+        composable("nanoparticle_analyzer") {
+            com.example.ui.calculators.ruler.DigitalRulerScreen(
+                onBack = { navController.navigateUp() },
+                initialAutoMeasure = true
+            )
+        }
+        composable(
+            route = "chem_sketch?importMode={importMode}",
+            arguments = listOf(
+                navArgument("importMode") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) {
+            com.example.ui.chemschem.ChemSchematicScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable("chemsketch") {
+            com.example.ui.chemschem.ChemSchematicScreen(
                 onBack = { navController.navigateUp() }
             )
         }

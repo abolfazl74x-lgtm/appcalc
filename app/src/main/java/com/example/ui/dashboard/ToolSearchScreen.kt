@@ -140,6 +140,7 @@ object ToolSearchCatalog {
                     "my_materials" -> Icons.Default.Inventory2
                     "solvent_miscibility" -> Icons.Default.Water
                     "eds_analyzer" -> Icons.Default.BarChart
+                    "chem_sketch" -> Icons.Default.Architecture
                     "structure_analyzer" -> Icons.Default.Hub
                     "material_analysis" -> Icons.Default.Lightbulb
                     "nfpa_704" -> Icons.Default.Warning
@@ -195,7 +196,8 @@ object ToolSearchCatalog {
                     "ir_lookup" -> keywords.addAll(listOf("infrared", "FTIR", "vibrational", "functional group", "wavenumber", "cm-1", "carbonyl", "hydroxyl", "peaks"))
                     "raman_analyzer" -> keywords.addAll(listOf("Raman scattering", "shifts", "spectroscopy", "laser", "wavenumbers", "Stokes"))
                     "eds_analyzer" -> keywords.addAll(listOf("energy dispersive", "x-ray", "EDS", "EDX", "SEM", "elemental analysis", "spectra"))
-                    "structure_analyzer" -> keywords.addAll(listOf("chemical structure", "SMILES", "mol", "JSME", "sketcher", "draw molecule", "2D structure"))
+                    "chem_sketch" -> keywords.addAll(listOf("chem sketch", "chemsketch", "chemschem", "schematic", "glassware", "apparatus", "flask", "condenser", "reaction arrow", "benzene", "draw"))
+                    "structure_analyzer" -> keywords.addAll(listOf("chemical structure", "chem sketch", "chemsketch", "SMILES", "mol", "JSME", "sketcher", "draw molecule", "2D structure", "benzene"))
                     "solvent_miscibility" -> keywords.addAll(listOf("polarity", "boiling point", "density", "miscible", "dielectric", "organic solvent", "solvent table"))
                     "my_materials" -> keywords.addAll(listOf("materials", "inventory", "chemicals", "chemical stock", "reagents", "CAS", "PubChem", "auto-fill", "bottles", "storage", "molar mass", "SMILES"))
                     "chemical_databases" -> keywords.addAll(listOf("PubChem", "ChemSpider", "NIST", "SDBS", "ChEMBL", "lookup", "CAS", "database"))
@@ -219,7 +221,8 @@ object ToolSearchCatalog {
                     "timelapse" -> keywords.addAll(listOf("time lapse", "interval camera", "crystal growth", "reaction video", "stitcher", "timelapse"))
                     "lux_meter" -> keywords.addAll(listOf("light", "photometer", "lux", "illuminance", "photochemistry", "sensor"))
                     "audio_logger" -> keywords.addAll(listOf("voice dictation", "lab notes", "audio transcription", "speech", "dual logger"))
-                    "digital_ruler" -> keywords.addAll(listOf("measure", "ruler", "mm", "inches", "TLC plate", "Rf value", "scale"))
+                    "digital_ruler" -> keywords.addAll(listOf("measure", "ruler", "mm", "inches", "TLC plate", "Rf value", "scale", "nanoparticle", "TEM", "SEM", "auto measure"))
+                    "nanoparticle_analyzer" -> keywords.addAll(listOf("nanoparticle", "TEM", "SEM", "particle size", "cluster", "separation", "distance transform", "auto measure", "diameter", "microscopy"))
                     "voice-lab-copilot" -> keywords.addAll(listOf("AI", "gemini", "voice", "hands-free", "assistant", "copilot", "voice control"))
                     "reaction-ai-predictor" -> keywords.addAll(listOf("retrosynthesis", "reaction path", "predictor", "AI", "organic synthesis"))
                     "spectra-vision-analyzer" -> keywords.addAll(listOf("AI vision", "gemini vision", "spectrum image", "peak finder", "vision AI", "spectrum"))

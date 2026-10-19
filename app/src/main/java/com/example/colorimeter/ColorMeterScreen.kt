@@ -22,18 +22,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,14 +41,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.colorimeter.export.ColorExporter
-import com.example.ui.components.ShareAction
-import com.example.ui.dashboard.LocalDashboardViewModel
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,9 +87,6 @@ fun ColorMeterScreen(
     var viewportHeight by remember { mutableFloatStateOf(0f) }
 
     val context = LocalContext.current
-    val dashboardViewModel = LocalDashboardViewModel.current
-    val favorites by dashboardViewModel.favorites.collectAsState()
-    val isFavorite = favorites.contains("color_meter")
 
     val savedMeasurements by viewModel.savedMeasurements.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
@@ -185,7 +175,9 @@ fun ColorMeterScreen(
                     Text(
                         text = "Colorimeter & Extractor",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
@@ -212,27 +204,26 @@ fun ColorMeterScreen(
                         }
                     }
 
-                    if (selectedTabIndex == 0 && hasCameraPermission) {
-                        IconButton(
-                            onClick = { viewModel.toggleTorch() },
-                            modifier = Modifier.testTag("toggle_torch_button")
-                        ) {
-                            Icon(
-                                imageVector = if (preferences.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                                contentDescription = if (preferences.torchEnabled) "Turn off torch" else "Turn on torch",
-                                tint = if (preferences.torchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = { viewModel.toggleCameraFacing() },
-                            modifier = Modifier.testTag("flip_camera_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Cameraswitch,
-                                contentDescription = "Switch front/rear camera",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    val shareText = colorResult?.let { res ->
+                        "Color Analysis\nHEX: ${res.hex}\nRGB: (${res.rgb.first}, ${res.rgb.second}, ${res.rgb.third})\nHSV: (${res.hsv.first.toInt()}°, ${res.hsv.second.toInt()}%, ${res.hsv.third.toInt()}%)\nCMYK: (${res.cmyk.first}%, ${res.cmyk.second}%, ${res.cmyk.third}%, ${res.cmyk.fourth}%)"
+                    } ?: "Colorimeter & Extractor"
+
+                    IconButton(
+                        onClick = {
+                            val sendIntent = android.content.Intent().apply {
+                                action = android.content.Intent.ACTION_SEND
+                                putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                                type = "text/plain"
+                            }
+                            val shareIntent = android.content.Intent.createChooser(sendIntent, "Share Color Analysis")
+                            context.startActivity(shareIntent)
+                        },
+                        modifier = Modifier.testTag("share_color_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share"
+                        )
                     }
 
                     IconButton(
@@ -241,75 +232,7 @@ fun ColorMeterScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
-                            contentDescription = "Camera Calibration & Settings"
-                        )
-                    }
-
-                    if (savedMeasurements.isNotEmpty()) {
-                        var exportExpanded by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(
-                                onClick = { exportExpanded = true },
-                                modifier = Modifier.testTag("export_dropdown_button")
-                            ) {
-                                Icon(Icons.Default.Share, contentDescription = "Export")
-                            }
-                            DropdownMenu(
-                                expanded = exportExpanded,
-                                onDismissRequest = { exportExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Share as Text") },
-                                    leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
-                                    onClick = {
-                                        exportExpanded = false
-                                        val text = ColorExporter.formatAsText(savedMeasurements)
-                                        ColorExporter.shareText(context, text)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Export CSV") },
-                                    leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
-                                    onClick = {
-                                        exportExpanded = false
-                                        coroutineScope.launch {
-                                            val result = ColorExporter.generateCsvFile(context, savedMeasurements)
-                                            result.onSuccess { file ->
-                                                ColorExporter.shareFile(context, file)
-                                            }.onFailure {
-                                                Toast.makeText(context, "Failed to export CSV", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showHistorySheet = true },
-                        modifier = Modifier.testTag("history_button")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (savedMeasurements.isNotEmpty()) {
-                                    Badge { Text("${savedMeasurements.size}") }
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Default.History, contentDescription = "Saved Measurements")
-                        }
-                    }
-
-                    colorResult?.let { res ->
-                        val shareText = "Color Analysis\nHEX: ${res.hex}\nRGB: (${res.rgb.first}, ${res.rgb.second}, ${res.rgb.third})\nHSV: (${res.hsv.first.toInt()}°, ${res.hsv.second.toInt()}%, ${res.hsv.third.toInt()}%)\nCMYK: (${res.cmyk.first}%, ${res.cmyk.second}%, ${res.cmyk.third}%, ${res.cmyk.fourth}%)"
-                        ShareAction(text = shareText)
-                    }
-                    IconButton(onClick = { dashboardViewModel.toggleFavorite("color_meter") }) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                            contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
-                            tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            contentDescription = "Settings"
                         )
                     }
                 },
@@ -446,8 +369,36 @@ fun ColorMeterScreen(
                         .zIndex(2f)
                 )
 
-                // 3b. Floating Pause/Resume FAB at bottom-right (Rendered on top of camera preview and reticle canvas)
+                // 3b. Floating Camera Quick Actions & Pause/Resume FAB (Rendered on top of camera preview)
                 if (selectedTabIndex == 0 && hasCameraPermission) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(16.dp)
+                            .zIndex(2f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { viewModel.toggleTorch() },
+                            modifier = Modifier.testTag("toggle_torch_button")
+                        ) {
+                            Icon(
+                                imageVector = if (preferences.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                                contentDescription = if (preferences.torchEnabled) "Turn off torch" else "Turn on torch",
+                                tint = if (preferences.torchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = { viewModel.toggleCameraFacing() },
+                            modifier = Modifier.testTag("flip_camera_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Cameraswitch,
+                                contentDescription = "Switch front/rear camera"
+                            )
+                        }
+                    }
+
                     FloatingActionButton(
                         onClick = { isPaused = !isPaused },
                         modifier = Modifier

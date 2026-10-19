@@ -260,6 +260,17 @@ class TimelapseViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun createFallbackBatteryOptimizationIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        } else {
+            val context = getApplication<Application>()
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+        }
+    }
+
     fun createRequestExactAlarmIntent(): Intent {
         val context = getApplication<Application>()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
