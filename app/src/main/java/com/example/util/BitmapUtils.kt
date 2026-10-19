@@ -78,10 +78,10 @@ object BitmapUtils {
      */
     fun getToolSquareBitmap(context: Context, tool: ChemicalTool): Bitmap {
         return toolSquareBitmapCache.getOrPut(tool.id) {
-            if (LabApparatusRenderer.hasCustomRenderer(tool.id)) {
-                LabApparatusRenderer.renderApparatusBitmap(tool.id, 240)
-            } else if (tool.iconRes != null) {
+            if (tool.iconRes != null) {
                 getSquareBitmap(context, tool.iconRes)
+            } else if (LabApparatusRenderer.hasCustomRenderer(tool.id)) {
+                LabApparatusRenderer.renderApparatusBitmap(tool.id, 240)
             } else {
                 Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
             }

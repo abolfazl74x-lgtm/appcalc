@@ -111,18 +111,18 @@ fun ChemicalToolCard(
                         curvature = 20f,
                         heightDp = 32.dp
                     )
+                } else if (tool.iconRes != null) {
+                    Image(
+                        painter = painterResource(id = tool.iconRes),
+                        contentDescription = tool.name,
+                        modifier = Modifier.size(48.dp)
+                    )
                 } else if (LabApparatusRenderer.hasCustomRenderer(tool.id)) {
                     val imgBmp = remember(tool.id) { BitmapUtils.getToolImageBitmap(context, tool) }
                     Image(
                         bitmap = imgBmp,
                         contentDescription = tool.name,
-                        modifier = Modifier.size(42.dp)
-                    )
-                } else if (tool.iconRes != null) {
-                    Image(
-                        painter = painterResource(id = tool.iconRes),
-                        contentDescription = tool.name,
-                        modifier = Modifier.size(42.dp)
+                        modifier = Modifier.size(48.dp)
                     )
                 } else {
                     Icon(

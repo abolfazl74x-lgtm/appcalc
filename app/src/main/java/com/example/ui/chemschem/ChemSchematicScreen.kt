@@ -171,7 +171,7 @@ fun ChemSchematicScreen(
 
     var selectedStickerId by remember { mutableStateOf<String?>(null) }
     var showGrid by remember { mutableStateOf(true) }
-    var selectedCategory by remember { mutableStateOf(ToolCategory.ALL) }
+    var selectedCategory by remember { mutableStateOf(ToolCategory.FLASKS) }
     var searchQuery by remember { mutableStateOf("") }
     var showClearDialog by remember { mutableStateOf(false) }
 
@@ -1207,33 +1207,40 @@ fun ChemSchematicScreen(
                             }
                         }
                         items(ToolCategory.entries) { category ->
+                            val isSelected = selectedCategory == category && searchQuery.isBlank()
                             FilterChip(
-                                selected = selectedCategory == category,
-                                onClick = { selectedCategory = category },
-                                label = { Text(text = category.title, fontSize = 12.sp) },
+                                selected = isSelected,
+                                onClick = {
+                                    selectedCategory = category
+                                    searchQuery = ""
+                                },
+                                label = {
+                                    Text(
+                                        text = category.title,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 ),
-                                modifier = Modifier.height(32.dp)
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .testTag("category_chip_${category.name.lowercase()}")
                             )
                         }
                     }
 
                     val filteredTools = remember(selectedCategory, searchQuery) {
-                        val base = if (selectedCategory == ToolCategory.ALL) {
-                            ChemicalTool.ALL_TOOLS
-                        } else {
-                            ChemicalTool.ALL_TOOLS.filter { it.category == selectedCategory }
-                        }
                         if (searchQuery.isBlank()) {
-                            base
+                            ChemicalTool.ALL_TOOLS.filter { it.category == selectedCategory }
                         } else {
                             val q = searchQuery.trim().lowercase()
-                            base.filter { tool ->
+                            ChemicalTool.ALL_TOOLS.filter { tool ->
                                 tool.name.lowercase().contains(q) ||
-                                tool.id.lowercase().contains(q) ||
-                                tool.category.title.lowercase().contains(q)
+                                    tool.id.lowercase().contains(q) ||
+                                    tool.category.title.lowercase().contains(q)
                             }
                         }
                     }

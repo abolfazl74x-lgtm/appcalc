@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -187,6 +188,78 @@ enum class Tool(val label: String, val badge: String) {
     ERASER("Eraser", "✕")
 }
 
+enum class MenuCategory(
+    val title: String,
+    val defaultBadge: String,
+    val tools: List<Tool>
+) {
+    BONDS(
+        title = "Bonds",
+        defaultBadge = "—",
+        tools = listOf(
+            Tool.BOND_SINGLE,
+            Tool.BOND_DOUBLE,
+            Tool.BOND_TRIPLE,
+            Tool.BOND_WEDGE_UP,
+            Tool.BOND_WEDGE_DOWN,
+            Tool.BOND_DELOCALIZED,
+            Tool.BOND_HYDROGEN
+        )
+    ),
+    RINGS(
+        title = "Rings",
+        defaultBadge = "⌬",
+        tools = listOf(
+            Tool.RING_BENZENE,
+            Tool.RING_6,
+            Tool.RING_5,
+            Tool.RING_CHAIR
+        )
+    ),
+    ATOMS(
+        title = "Atoms",
+        defaultBadge = "C",
+        tools = listOf(
+            Tool.ATOM_C,
+            Tool.ATOM_O,
+            Tool.ATOM_N,
+            Tool.ATOM_CL,
+            Tool.ATOM_CUSTOM
+        )
+    ),
+    ARROWS(
+        title = "Arrows",
+        defaultBadge = "→",
+        tools = listOf(
+            Tool.ARROW_STRAIGHT,
+            Tool.ARROW_CURVED,
+            Tool.ARROW_SMART_MECHANISM,
+            Tool.ARROW_MANUAL_4PT
+        )
+    ),
+    MODIFIERS(
+        title = "Modifiers",
+        defaultBadge = "••",
+        tools = listOf(
+            Tool.CHARGE_PLUS,
+            Tool.CHARGE_MINUS,
+            Tool.LONE_PAIR,
+            Tool.RADICAL,
+            Tool.POLYMER_BRACKET
+        )
+    ),
+    GENERAL(
+        title = "General",
+        defaultBadge = "⬚",
+        tools = listOf(
+            Tool.SELECT_MOVE,
+            Tool.ERASER
+        )
+    );
+
+    fun contains(tool: Tool): Boolean = tool in tools
+}
+
 data class MoleculeGraphState(
     val atoms: List<Atom> = emptyList(),
     val bonds: List<Bond> = emptyList(),
@@ -240,6 +313,7 @@ fun StructureAnalyzerScreen(
     val currentGraph = undoStack[historyIndex]
 
     var selectedTool by remember { mutableStateOf(Tool.BOND_SINGLE) }
+    var expandedMenu by remember { mutableStateOf<MenuCategory?>(null) }
 
     // Drag-to-bond state
     var dragStartAtom by remember { mutableStateOf<Atom?>(null) }
@@ -557,7 +631,7 @@ fun StructureAnalyzerScreen(
             }
 
             // ----------------------------------------------------------------
-            // Row 1 Toolbar: Bonds & Rings (Single, Double, Triple, Wedge, Rings)
+            // Compact Categorized Toolbar (6 Nested Dropdown Menus)
             // ----------------------------------------------------------------
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -569,37 +643,29 @@ fun StructureAnalyzerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val structureTools = listOf(
-                            Tool.SELECT_MOVE,
-                            Tool.BOND_SINGLE,
-                            Tool.BOND_DOUBLE,
-                            Tool.BOND_TRIPLE,
-                            Tool.BOND_WEDGE_UP,
-                            Tool.BOND_WEDGE_DOWN,
-                            Tool.BOND_DELOCALIZED,
-                            Tool.BOND_HYDROGEN,
-                            Tool.RING_BENZENE,
-                            Tool.RING_6,
-                            Tool.RING_5,
-                            Tool.RING_CHAIR,
-                            Tool.ARROW_STRAIGHT,
-                            Tool.ARROW_CURVED,
-                            Tool.ARROW_SMART_MECHANISM,
-                            Tool.ARROW_MANUAL_4PT
-                        )
-                        structureTools.forEach { tool ->
-                            ToolChipButton(
-                                tool = tool,
-                                isSelected = selectedTool == tool,
-                                onClick = {
-                                    if (selectedTool != tool) {
+                        MenuCategory.entries.forEach { category ->
+                            CategoryDropdownButton(
+                                category = category,
+                                currentTool = selectedTool,
+                                isExpanded = expandedMenu == category,
+                                onToggleMenu = {
+                                    expandedMenu = if (expandedMenu == category) null else category
+                                },
+                                onDismissMenu = {
+                                    if (expandedMenu == category) {
+                                        expandedMenu = null
+                                    }
+                                },
+                                onToolSelected = { chosenTool ->
+                                    if (selectedTool != chosenTool) {
                                         manualCurvePoints.clear()
                                     }
-                                    selectedTool = tool
+                                    selectedTool = chosenTool
+                                    expandedMenu = null
                                 }
                             )
                         }
@@ -608,47 +674,7 @@ fun StructureAnalyzerScreen(
                     HorizontalDivider(color = Color(0xFFE2E8F0))
 
                     // --------------------------------------------------------
-                    // Row 2 Toolbar: Atoms (C, N, O, Cl), Formal Charges (+, -) & Eraser
-                    // --------------------------------------------------------
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val atomAndActionTools = listOf(
-                            Tool.ATOM_C,
-                            Tool.ATOM_N,
-                            Tool.ATOM_O,
-                            Tool.ATOM_CL,
-                            Tool.ATOM_CUSTOM,
-                            Tool.CHARGE_PLUS,
-                            Tool.CHARGE_MINUS,
-                            Tool.LONE_PAIR,
-                            Tool.RADICAL,
-                            Tool.POLYMER_BRACKET,
-                            Tool.ERASER
-                        )
-                        atomAndActionTools.forEach { tool ->
-                            ToolChipButton(
-                                tool = tool,
-                                isSelected = selectedTool == tool,
-                                onClick = {
-                                    if (selectedTool != tool) {
-                                        manualCurvePoints.clear()
-                                    }
-                                    selectedTool = tool
-                                }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = Color(0xFFE2E8F0))
-
-                    // --------------------------------------------------------
-                    // Row 3 Toolbar: 3D Chair Carbohydrate Polymer Templates
+                    // Row 2 Toolbar: 3D Chair Carbohydrate Polymer Templates
                     // --------------------------------------------------------
                     Row(
                         modifier = Modifier
@@ -3085,59 +3111,166 @@ fun deleteProjectFromStorage(context: Context, projectId: String): List<SavedPro
 }
 
 // ============================================================================
-// 3. UI Toolbar Helper Composable
+// 3. Categorized Dropdown Toolbar Helper Composables
 // ============================================================================
 
 @Composable
-private fun ToolChipButton(
-    tool: Tool,
-    isSelected: Boolean,
-    onClick: () -> Unit
+private fun CategoryDropdownButton(
+    category: MenuCategory,
+    currentTool: Tool,
+    isExpanded: Boolean,
+    onToggleMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onToolSelected: (Tool) -> Unit
 ) {
+    val isActiveCategory = category.contains(currentTool)
     val bgColor = when {
-        isSelected && tool == Tool.ERASER -> Color(0xFFDC2626)
-        isSelected -> Color(0xFF4F46E5)
+        isActiveCategory && currentTool == Tool.ERASER -> Color(0xFFDC2626)
+        isActiveCategory -> Color(0xFF4F46E5)
+        isExpanded -> Color(0xFFE0E7FF)
         else -> Color(0xFFF1F5F9)
     }
-    val contentColor = if (isSelected) Color.White else Color(0xFF1E293B)
+    val contentColor = when {
+        isActiveCategory -> Color.White
+        isExpanded -> Color(0xFF3730A3)
+        else -> Color(0xFF1E293B)
+    }
+    val displayBadge = if (isActiveCategory) currentTool.badge else category.defaultBadge
+    val displaySubtitle = if (isActiveCategory) currentTool.label else category.title
 
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = bgColor,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) bgColor else Color(0xFFCBD5E1)
-        ),
-        modifier = Modifier
-            .height(38.dp)
-            .testTag("tool_${tool.name.lowercase()}")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+    Box {
+        Surface(
+            onClick = onToggleMenu,
+            shape = RoundedCornerShape(10.dp),
+            color = bgColor,
+            border = BorderStroke(
+                width = 1.dp,
+                color = when {
+                    isActiveCategory -> bgColor
+                    isExpanded -> Color(0xFF6366F1)
+                    else -> Color(0xFFCBD5E1)
+                }
+            ),
+            modifier = Modifier
+                .height(42.dp)
+                .testTag("category_${category.name.lowercase()}")
         ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(if (isSelected) Color.White.copy(alpha = 0.22f) else Color.White),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.padding(start = 8.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = tool.badge,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp,
-                    color = contentColor
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isActiveCategory) Color.White.copy(alpha = 0.22f)
+                            else Color.White
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = displayBadge,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 12.sp,
+                        color = contentColor
+                    )
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = category.title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        lineHeight = 11.sp,
+                        color = if (isActiveCategory) Color.White.copy(alpha = 0.85f)
+                        else Color(0xFF64748B)
+                    )
+                    Text(
+                        text = if (isActiveCategory) displaySubtitle else "Select...",
+                        fontWeight = if (isActiveCategory) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        lineHeight = 13.sp,
+                        color = contentColor
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = "${category.title} menu",
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            Text(
-                text = tool.label,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 12.sp,
-                color = contentColor
-            )
+        }
+
+        DropdownMenu(
+            expanded = isExpanded,
+            onDismissRequest = onDismissMenu,
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surface)
+                .widthIn(min = 185.dp)
+        ) {
+            category.tools.forEach { tool ->
+                val isSelected = currentTool == tool
+                val itemTint = when {
+                    isSelected && tool == Tool.ERASER -> Color(0xFFDC2626)
+                    isSelected -> Color(0xFF4F46E5)
+                    else -> Color(0xFF1E293B)
+                }
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) itemTint.copy(alpha = 0.14f)
+                                        else Color(0xFFF1F5F9)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tool.badge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 12.sp,
+                                    color = itemTint
+                                )
+                            }
+                            Text(
+                                text = tool.label,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = itemTint
+                            )
+                        }
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Active tool",
+                                tint = itemTint,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else null,
+                    onClick = { onToolSelected(tool) },
+                    modifier = Modifier
+                        .background(
+                            if (isSelected) itemTint.copy(alpha = 0.08f)
+                            else Color.Transparent
+                        )
+                        .testTag("tool_${tool.name.lowercase()}")
+                )
+            }
         }
     }
 }

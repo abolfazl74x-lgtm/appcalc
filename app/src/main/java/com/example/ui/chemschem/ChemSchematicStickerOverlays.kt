@@ -191,10 +191,9 @@ fun SmoothDraggableSticker(
                         .wrapContentSize(unbounded = true)
                         .graphicsLayer { alpha = sticker.alpha }
                 )
-            } else if (LabApparatusRenderer.hasCustomRenderer(sticker.tool.id)) {
-                val imgBmp = remember(sticker.tool.id) { BitmapUtils.getToolImageBitmap(context, sticker.tool) }
+            } else if (sticker.tool.iconRes != null) {
                 Image(
-                    bitmap = imgBmp,
+                    painter = painterResource(id = sticker.tool.iconRes),
                     contentDescription = sticker.tool.name,
                     contentScale = ContentScale.Fit,
                     colorFilter = sticker.tintColor?.let { ColorFilter.tint(it) },
@@ -202,9 +201,10 @@ fun SmoothDraggableSticker(
                         .fillMaxSize()
                         .graphicsLayer { alpha = sticker.alpha }
                 )
-            } else if (sticker.tool.iconRes != null) {
+            } else if (LabApparatusRenderer.hasCustomRenderer(sticker.tool.id)) {
+                val imgBmp = remember(sticker.tool.id) { BitmapUtils.getToolImageBitmap(context, sticker.tool) }
                 Image(
-                    painter = painterResource(id = sticker.tool.iconRes),
+                    bitmap = imgBmp,
                     contentDescription = sticker.tool.name,
                     contentScale = ContentScale.Fit,
                     colorFilter = sticker.tintColor?.let { ColorFilter.tint(it) },
