@@ -114,17 +114,19 @@ object ToolSearchCatalog {
             )
         )
 
+        val seenRoutes = list.map { it.route }.toMutableSet()
+
         // Iterate through categories
         for (category in categories) {
             for (calc in category.calculators) {
-                // Avoid duplicates with core tools
-                if (calc.route == "lab_calculator" || calc.route == "smart_tape" || calc.route == "ai_key_vault") continue
+                // Avoid duplicates with core tools or across categories (e.g., chemical_kinetics)
+                if (calc.route == "smart_tape" || !seenRoutes.add(calc.route)) continue
 
                 val icon = calc.icon ?: when (calc.route) {
-                    "salt_dissolution" -> Icons.Default.WaterDrop
-                    "solubility_predictor" -> Icons.Default.Opacity
-                    "molarity" -> Icons.Default.Science
-                    "buffer_ph" -> Icons.Default.ColorLens
+                    "salt_dissolution" -> SaltFormationDissolutionVectorIcon
+                    "solubility_predictor" -> SolubilityPredictorVectorIcon
+                    "molarity" -> MolarityVectorIcon
+                    "buffer_ph" -> BufferPreparationVectorIcon
                     "concentration" -> Icons.Default.BubbleChart
                     "serial_dilution" -> Icons.Default.LinearScale
                     "solution_dilution" -> Icons.Default.InvertColors
@@ -167,6 +169,7 @@ object ToolSearchCatalog {
                     "buffer_ph" -> keywords.addAll(listOf("henderson", "hasselbalch", "buffer", "pH", "pKa", "acid", "conjugate base", "salt", "pOH"))
                     "ph_h_ion" -> keywords.addAll(listOf("pH", "pOH", "hydrogen", "hydronium", "hydroxide", "H+", "OH-", "acid", "base", "acidity"))
                     "pka" -> keywords.addAll(listOf("Ka", "pKa", "acid dissociation", "weak acid", "equilibrium", "constant", "pKb"))
+                    "target_ph_adjuster" -> keywords.addAll(listOf("target pH", "adjuster", "pH adjustment", "stock acid", "stock base", "unbuffered", "titration", "volume added", "pipette", "dropper", "acid base adjust", "reach pH"))
                     "solution_dilution" -> keywords.addAll(listOf("C1V1", "M1V1", "dilute", "stock", "solution", "volume", "concentration", "dilution"))
                     "serial_dilution" -> keywords.addAll(listOf("dilution factor", "tube", "well", "plate", "series", "concentration", "microwell"))
                     "salt_dissolution" -> keywords.addAll(listOf("salt", "dissolve", "hydrate", "solvation", "ionic", "crystal", "precipitation"))
@@ -603,7 +606,10 @@ fun ToolSearchScreen(
                     }
                 }
             } else {
-                items(filteredTools, key = { it.route }) { tool ->
+                items(
+                    items = filteredTools,
+                    key = { "${it.categoryId}_${it.id}_${it.route}" }
+                ) { tool ->
                     val isFavorite = favorites.contains(tool.route)
 
                     Surface(

@@ -1,6 +1,37 @@
 package com.example.ui.calculators.phstrip
 
 import androidx.annotation.ColorInt
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+
+/**
+ * Profile-based data model representing a single pH calibration point with 4 pad colors.
+ */
+data class CalibrationPoint(
+    val phValue: Float,
+    val r0: Color,
+    val r1: Color,
+    val r2: Color,
+    val r3: Color
+) {
+    fun toRgbColors(): List<RgbColor> = listOf(
+        RgbColor.fromColorInt(r0.toArgb()),
+        RgbColor.fromColorInt(r1.toArgb()),
+        RgbColor.fromColorInt(r2.toArgb()),
+        RgbColor.fromColorInt(r3.toArgb())
+    )
+}
+
+/**
+ * Profile-based data model holding a strip brand/configuration, its dynamic N-point
+ * calibration references, and saved sample pH measurements.
+ */
+data class PhStripProfile(
+    val id: String,
+    var name: String,
+    val calibrationPoints: MutableList<CalibrationPoint>,
+    val savedMeasurements: MutableList<Float>
+)
 
 /**
  * Stores the CIELAB color calibration data for a specific pH value across multiple strip rows (typically 4 rows).
@@ -49,6 +80,12 @@ data class RgbColor(
         b.coerceIn(0, 255)
     )
 
+    fun toComposeColor(): Color = Color(
+        red = r.coerceIn(0, 255),
+        green = g.coerceIn(0, 255),
+        blue = b.coerceIn(0, 255)
+    )
+
     fun toLab(): DoubleArray = PhColorMath.rgbToLab(r, g, b)
 
     companion object {
@@ -73,9 +110,14 @@ data class DistanceResult(
 }
 
 /**
- * Result of the Weighted KNN pH prediction algorithm.
+ * Result of the Strict Adjacent Neighbor Interpolation (Bounded k=2 IDW) pH prediction algorithm.
  */
 data class PhPredictionResult(
     val predictedPh: Double,
-    val distances: List<DistanceResult>
+    val distances: List<DistanceResult>,
+    val ref1: DistanceResult? = distances.firstOrNull(),
+    val ref2: DistanceResult? = distances.getOrNull(1),
+    val weight1: Double = 1.0,
+    val weight2: Double = 0.0
 )
+

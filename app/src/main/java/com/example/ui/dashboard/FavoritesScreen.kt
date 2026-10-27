@@ -29,7 +29,7 @@ fun FavoritesScreen(
     onBack: () -> Unit
 ) {
     val favorites by dashboardViewModel.favorites.collectAsStateWithLifecycle()
-    val favoriteCalculators = categories.flatMap { it.calculators }.filter { favorites.contains(it.route) }
+    val favoriteCalculators = categories.flatMap { it.calculators }.distinctBy { it.route }.filter { favorites.contains(it.route) }
 
     Scaffold(
         topBar = {
@@ -82,12 +82,22 @@ fun FavoritesScreen(
                             .padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Biotech,
-                            contentDescription = null,
-                            tint = PrimaryPurple,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        when (calc.route) {
+                            "ppm_molarity" -> {
+                                ConcentrationConverterLeadingIcon(
+                                    tint = PrimaryPurple,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = calc.icon ?: Icons.Default.Biotech,
+                                    contentDescription = null,
+                                    tint = PrimaryPurple,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(16.dp))
                         Text(
                             text = calc.name,
