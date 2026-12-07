@@ -132,21 +132,47 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
+import com.example.data.settings.ThemePreferencesRepository
 import com.example.ui.easteregg.MicroBeakerManager
 import com.example.ui.easteregg.MicroBeakerOverlay
 import com.example.ui.easteregg.MicroBeakerRewardDialog
+import com.example.ui.settings.SettingsScreen
+import com.example.ui.settings.SettingsViewModel
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalLabThemeExtras
+import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.labSurfaceTexture
 
 @Composable
 fun LabCalculatorApp() {
     val navController = rememberNavController()
     val dashboardViewModel: DashboardViewModel = viewModel()
     val context = LocalContext.current
+    val themeRepository = remember { ThemePreferencesRepository.getInstance(context) }
+    val themeMode by themeRepository.themeMode.collectAsStateWithLifecycle()
+    val selectedPalette by themeRepository.selectedPalette.collectAsStateWithLifecycle()
+    val enableSurfaceTexture by themeRepository.enableSurfaceTexture.collectAsStateWithLifecycle()
     val beakerManager = remember { MicroBeakerManager.getInstance(context) }
     val beakerState by beakerManager.state.collectAsStateWithLifecycle()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    MyApplicationTheme(
+        themeMode = themeMode,
+        scientificPalette = selectedPalette,
+        enableSurfaceTexture = enableSurfaceTexture
+    ) {
+    val themeExtras = LocalLabThemeExtras.current
+    val isDark = LocalIsDarkTheme.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .labSurfaceTexture(
+                textureType = themeExtras.surfaceTexture,
+                isDark = isDark,
+                tintColor = MaterialTheme.colorScheme.primary
+            )
+    ) {
         CompositionLocalProvider(LocalDashboardViewModel provides dashboardViewModel) {
             NavHost(navController = navController, startDestination = "dashboard") {
         composable("dashboard") {
@@ -180,7 +206,19 @@ fun LabCalculatorApp() {
                 },
                 onNavigateToSearch = {
                     navController.navigate("search_tools")
+                },
+                onNavigateToSettings = {
+                    navController.navigate("settings")
                 }
+            )
+        }
+
+        composable("settings") {
+            val viewModel: SettingsViewModel = viewModel()
+            SettingsScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() },
+                onNavigateToAiKeyVault = { navController.navigate("ai_key_vault") }
             )
         }
 
@@ -1679,6 +1717,7 @@ fun LabCalculatorApp() {
                 onDismiss = { beakerManager.dismissRewardModal() }
             )
         }
+    }
     }
 }
 

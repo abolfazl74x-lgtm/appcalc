@@ -1,6 +1,7 @@
 package com.example.ui.calculators.buffer
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
@@ -15,9 +17,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,12 +59,18 @@ fun BufferCalculatorScreen(
         }
     }
 
+    val screenTitle = when {
+        uiState.isComplexBuffer -> uiState.complexDefinition?.name ?: "Complex Buffer"
+        uiState.buffer != null -> uiState.buffer?.name ?: "Buffer Preparation Library"
+        else -> "Buffer Preparation Library"
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = uiState.buffer?.name ?: "Buffer Preparation Library",
+                        text = screenTitle,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold
@@ -82,7 +92,370 @@ fun BufferCalculatorScreen(
             )
         }
     ) { padding ->
-        if (uiState.buffer != null) {
+        if (uiState.isComplexBuffer && uiState.complexDefinition != null) {
+            val def = uiState.complexDefinition!!
+            val complexRes = uiState.complexResult
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Header Summary Card
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ComplexBufferCategoryIcon(
+                                iconType = def.iconType,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = BufferCategorySection.COMPLEX_BIOLOGICAL.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = def.description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Target Parameters Card (Strictly Final Volume, Target Molarity (M), and Target pH)
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Target Parameters",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = volume,
+                                    onValueChange = { viewModel.volume.value = it },
+                                    label = { Text("Final Volume (L)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("buffer_volume_input"),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+
+                                OutlinedTextField(
+                                    value = molarity,
+                                    onValueChange = { viewModel.molarity.value = it },
+                                    label = { Text("Target Molarity (M)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("buffer_molarity_input"),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = targetPh,
+                                onValueChange = { viewModel.targetPh.value = it },
+                                label = { Text("Target pH") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("buffer_target_ph_input"),
+                                shape = RoundedCornerShape(12.dp),
+                                supportingText = {
+                                    Text(
+                                        text = when (def.mode) {
+                                            ComplexBufferMode.EMPIRICAL_STOCK_MIX ->
+                                                "Dynamic empirical mixing range: ${def.formattedPkaRange} (${def.molarityReferenceLabel})"
+                                            ComplexBufferMode.UNIVERSAL_TITRATION ->
+                                                "Universal Britton-Robinson range: ${def.formattedPkaRange} (${def.molarityReferenceLabel})"
+                                            ComplexBufferMode.CONCENTRATION_SCALING ->
+                                                "Standard working pH: ${def.defaultPh} (${def.molarityReferenceLabel})"
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Recipe Checklist Results Card
+                if (uiState.isCalculated && complexRes != null) {
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("buffer_results_card"),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Checklist,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = "Recipe Checklist",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+
+                                    // Dynamic X-Factor Badge (e.g., [ Equivalent to 1X ], [ Equivalent to 10X ])
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.testTag("equivalent_x_badge")
+                                    ) {
+                                        Text(
+                                            text = complexRes.equivalentXBadgeText,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = complexRes.checklistHeader,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = def.molarityReferenceLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    )
+                                }
+
+                                // Interactive Component Checklist Items
+                                complexRes.components.forEach { component ->
+                                    val isChecked = uiState.checkedComponentIds.contains(component.id)
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.toggleChecklistItem(component.id) }
+                                            .testTag("checklist_item_${component.id}"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Checkbox(
+                                                checked = isChecked,
+                                                onCheckedChange = { viewModel.toggleChecklistItem(component.id) }
+                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(horizontal = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = component.name,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = component.roleOrFormula,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                if (component.secondaryDetailFormatted.isNotEmpty()) {
+                                                    Text(
+                                                        text = component.secondaryDetailFormatted,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = component.primaryAmountFormatted,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Formatted Lab Recipe Summary Block
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("complex_buffer_recipe_summary_card"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                                ) {
+                                    Text(
+                                        text = complexRes.checklistSummaryText,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = FontFamily.Monospace
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .padding(14.dp)
+                                            .testTag("complex_buffer_recipe_summary_text")
+                                    )
+                                }
+
+                                if (!uiState.isOptimalRange) {
+                                    Text(
+                                        text = "Warning: Target pH is outside this buffer's recommended working window (${def.minPh} – ${def.maxPh}).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Navigate to Target pH Adjuster Action Button
+                    item {
+                        Button(
+                            onClick = {
+                                val bufferName = def.name
+                                val pKa = uiState.activePka
+                                val initPh = complexRes.targetPh
+                                val bufM = complexRes.targetMolarity.coerceAtLeast(0.005)
+                                val volMl = complexRes.volumeLiters * 1000.0
+                                onNavigateToPhAdjuster(true, bufferName, pKa, initPh, bufM, volMl)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("adjust_buffer_ph_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Science,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Adjust pH of this Buffer ->",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    // Step-by-Step Laboratory Protocol Card
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("buffer_protocol_card"),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Laboratory Protocol",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                complexRes.protocolSteps.forEach { step ->
+                                    Text(
+                                        text = step,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(140.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Enter valid Final Volume, Target Molarity (M), and Target pH to generate recipe.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (uiState.buffer != null) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -240,7 +613,6 @@ fun BufferCalculatorScreen(
                         )
                     }
 
-                    // Dynamic Precursor Selector Dropdown
                     item {
                         var precursorMenuExpanded by remember { mutableStateOf(false) }
                         val selectedOption = uiState.precursorOptions.find {

@@ -10,7 +10,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.settings.ThemePreferencesRepository
 import com.example.ui.LabCalculatorApp
 import com.example.ui.theme.MyApplicationTheme
 import com.google.firebase.FirebaseApp
@@ -87,9 +90,18 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Configure App Check with launch intent before any UI or Firebase operations
         configureAppCheck(this, intent)
 
+        val themeRepository = ThemePreferencesRepository.getInstance(this)
+
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme {
+            val themeMode by themeRepository.themeMode.collectAsStateWithLifecycle()
+            val selectedPalette by themeRepository.selectedPalette.collectAsStateWithLifecycle()
+            val enableSurfaceTexture by themeRepository.enableSurfaceTexture.collectAsStateWithLifecycle()
+            MyApplicationTheme(
+                themeMode = themeMode,
+                scientificPalette = selectedPalette,
+                enableSurfaceTexture = enableSurfaceTexture
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

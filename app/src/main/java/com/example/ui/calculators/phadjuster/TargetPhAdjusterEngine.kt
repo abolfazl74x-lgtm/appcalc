@@ -214,6 +214,18 @@ object TargetPhAdjusterEngine {
      * Step C:
      *   vAddedLiters = n_added / C_stock
      */
+    fun isWideRangeUniversalBuffer(bufferName: String?): Boolean {
+        if (bufferName.isNullOrBlank()) return false
+        val lower = bufferName.lowercase(Locale.US).trim()
+        return lower.contains("boric acid-phosphate") ||
+            lower.contains("borate-phosphate") ||
+            lower.contains("boric-phosphate") ||
+            lower.contains("britton-robinson") ||
+            lower.contains("universal buffer") ||
+            lower == "boric_acid_phosphate" ||
+            lower == "britton_robinson"
+    }
+
     fun calculateBufferedAdjustment(
         initialVolumeMl: Double,
         initialPh: Double,
@@ -229,6 +241,126 @@ object TargetPhAdjusterEngine {
         val cBuf = bufferMolarity
         val nTotal = cBuf * vInitLiters
         val cStock = stockMolarity
+        val isUniversalWideRange = isWideRangeUniversalBuffer(bufferName)
+
+        // Multi-protic universal buffers (Boric Acid-Phosphate and Britton-Robinson) have
+        // multiple dissociation constants including phosphoric acid pKa3 ≈ 12.32, providing
+        // continuous buffering capacity from pH 2.0 up to 13.0 without a generic (pKa ± 1) limit.
+        if (isUniversalWideRange) {
+            val pKas = if (bufferName?.lowercase(Locale.US)?.contains("britton") == true) {
+                listOf(2.15, 4.76, 7.20, 9.24, 12.32)
+            } else {
+                listOf(2.15, 7.20, 9.24, 12.32)
+            }
+
+            val isOutsideOptimal = targetPh < 2.0 || targetPh > 13.0
+            val optimalRangeWarning = if (isOutsideOptimal) {
+                "Note: Target pH is outside the optimal buffering range (2.0 – 13.0). Buffering capacity will be weak."
+            } else null
+
+            // Total deprotonated equivalents across all pKa steps + water autoprotolysis at initialPh vs targetPh
+            fun deprotonatedMolesAt(ph: Double): Double {
+                val bufferDeprot = pKas.sumOf { pKa ->
+                    val r = 10.0.pow(ph - pKa)
+                    nTotal * (r / (1.0 + r))
+                }
+                val h = 10.0.pow(-ph)
+                val oh = 10.0.pow(-(14.0 - ph))
+                val waterNetBase = (oh - h) * vInitLiters
+                return bufferDeprot + waterNetBase
+            }
+
+            val totalEquivSites = nTotal * pKas.size
+            val initDeprot = pKas.sumOf { pKa ->
+                val r = 10.0.pow(initialPh - pKa)
+                nTotal * (r / (1.0 + r))
+            }
+            val nHaInit = (totalEquivSites - initDeprot).coerceAtLeast(1e-6)
+            val nAInit = initDeprot.coerceAtLeast(1e-6)
+
+            if (targetPh == initialPh) {
+                return TargetPhAdjustmentResult(
+                    initialVolumeMl = initialVolumeMl,
+                    initialPh = initialPh,
+                    targetPh = targetPh,
+                    stockMolarity = stockMolarity,
+                    agentType = PhAdjustmentAgentType.NONE,
+                    volumeLiters = 0.0,
+                    volumeMl = 0.0,
+                    volumeUl = 0.0,
+                    finalVolumeMl = initialVolumeMl,
+                    targetIonConcentration = 10.0.pow(-targetPh),
+                    initialIonConcentration = 10.0.pow(-initialPh),
+                    isBuffered = true,
+                    bufferName = bufferName,
+                    bufferPka = bufferPka,
+                    bufferMolarity = bufferMolarity,
+                    molesTitrantAdded = 0.0,
+                    initialMolesHa = nHaInit,
+                    initialMolesA = nAInit,
+                    isOutsideOptimalBufferingRange = isOutsideOptimal,
+                    bufferCapacityWarning = optimalRangeWarning
+                )
+            }
+
+            if (targetPh < 2.0 || targetPh > 13.0) {
+                val agent = if (targetPh > initialPh) PhAdjustmentAgentType.BASE else PhAdjustmentAgentType.ACID
+                return TargetPhAdjustmentResult(
+                    initialVolumeMl = initialVolumeMl,
+                    initialPh = initialPh,
+                    targetPh = targetPh,
+                    stockMolarity = stockMolarity,
+                    agentType = agent,
+                    volumeLiters = 0.0,
+                    volumeMl = 0.0,
+                    volumeUl = 0.0,
+                    finalVolumeMl = initialVolumeMl,
+                    targetIonConcentration = if (agent == PhAdjustmentAgentType.BASE) 10.0.pow(-(14.0 - targetPh)) else 10.0.pow(-targetPh),
+                    initialIonConcentration = if (agent == PhAdjustmentAgentType.BASE) 10.0.pow(-(14.0 - initialPh)) else 10.0.pow(-initialPh),
+                    errorMessage = "Target pH is outside the supported universal buffer range (2.0 – 13.0).",
+                    isBuffered = true,
+                    bufferName = bufferName,
+                    bufferPka = bufferPka,
+                    bufferMolarity = bufferMolarity,
+                    molesTitrantAdded = 0.0,
+                    initialMolesHa = nHaInit,
+                    initialMolesA = nAInit,
+                    isOutsideOptimalBufferingRange = isOutsideOptimal,
+                    bufferCapacityWarning = optimalRangeWarning
+                )
+            }
+
+            val deltaMoles = kotlin.math.abs(deprotonatedMolesAt(targetPh) - deprotonatedMolesAt(initialPh))
+                .coerceAtLeast(1e-6)
+            val vAddedLiters = deltaMoles / cStock
+            val vAddedMl = vAddedLiters * 1000.0
+            val vAddedUl = vAddedMl * 1000.0
+            val agent = if (targetPh > initialPh) PhAdjustmentAgentType.BASE else PhAdjustmentAgentType.ACID
+
+            return TargetPhAdjustmentResult(
+                initialVolumeMl = initialVolumeMl,
+                initialPh = initialPh,
+                targetPh = targetPh,
+                stockMolarity = stockMolarity,
+                agentType = agent,
+                volumeLiters = vAddedLiters,
+                volumeMl = vAddedMl,
+                volumeUl = vAddedUl,
+                finalVolumeMl = initialVolumeMl + vAddedMl,
+                targetIonConcentration = if (agent == PhAdjustmentAgentType.BASE) 10.0.pow(-(14.0 - targetPh)) else 10.0.pow(-targetPh),
+                initialIonConcentration = if (agent == PhAdjustmentAgentType.BASE) 10.0.pow(-(14.0 - initialPh)) else 10.0.pow(-initialPh),
+                errorMessage = null,
+                isBuffered = true,
+                bufferName = bufferName,
+                bufferPka = bufferPka,
+                bufferMolarity = bufferMolarity,
+                molesTitrantAdded = deltaMoles,
+                initialMolesHa = nHaInit,
+                initialMolesA = nAInit,
+                isOutsideOptimalBufferingRange = false,
+                bufferCapacityWarning = null
+            )
+        }
 
         // Step A: Initial equilibrium moles of HA and A-
         val ratioInit = 10.0.pow(initialPh - bufferPka)

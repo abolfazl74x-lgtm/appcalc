@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -54,7 +55,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.settings.AppScientificPalette
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
 
@@ -942,9 +945,13 @@ fun DashboardScreen(
     onNavigateToWorkflow: () -> Unit,
     onNavigateToEmergency: () -> Unit = { onNavigateToCalculator("emergency_first_aid") },
     onNavigateToLabCalculator: () -> Unit = { onNavigateToCalculator("lab_calculator") },
-    onNavigateToSearch: () -> Unit = { onNavigateToCalculator("search_tools") }
+    onNavigateToSearch: () -> Unit = { onNavigateToCalculator("search_tools") },
+    onNavigateToSettings: () -> Unit = { onNavigateToCalculator("settings") }
 ) {
     val favorites by dashboardViewModel.favorites.collectAsStateWithLifecycle()
+    val isDark = LocalIsDarkTheme.current
+    val themeExtras = LocalLabThemeExtras.current
+    val actionTint = MaterialTheme.colorScheme.primary
 
     Scaffold(
         topBar = {
@@ -996,16 +1003,11 @@ fun DashboardScreen(
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                Color(0xFF5E35B1),
-                                                Color(0xFF7E57C2)
-                                            )
-                                        )
+                                        Brush.linearGradient(themeExtras.badgeGradientColors)
                                     )
                                     .border(
                                         width = 1.2.dp,
-                                        color = Color(0xFFD1C4E9).copy(alpha = pulseAlpha),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = pulseAlpha),
                                         shape = RoundedCornerShape(8.dp)
                                     )
                                     .clickable(
@@ -1025,6 +1027,18 @@ fun DashboardScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Text("LabCalc Pro", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                        IconButton(
+                            onClick = onNavigateToSettings,
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .testTag("app_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "App Settings",
+                                tint = actionTint
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -1035,7 +1049,7 @@ fun DashboardScreen(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search Tools",
-                            tint = PrimaryPurple
+                            tint = actionTint
                         )
                     }
                     IconButton(
@@ -1045,7 +1059,7 @@ fun DashboardScreen(
                         Icon(
                             imageVector = Icons.Default.AccountTree,
                             contentDescription = "Project Workflow Mind Map",
-                            tint = PrimaryPurple
+                            tint = actionTint
                         )
                     }
                     IconButton(
@@ -1055,7 +1069,7 @@ fun DashboardScreen(
                         Icon(
                             imageVector = Icons.Default.Book,
                             contentDescription = "Lab Notebook",
-                            tint = PrimaryPurple
+                            tint = actionTint
                         )
                     }
                     IconButton(
@@ -1071,16 +1085,21 @@ fun DashboardScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
-                    titleContentColor = TextDark
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
                 )
             )
         },
-        containerColor = BackgroundLight
+        containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .labSurfaceTexture(
+                    textureType = themeExtras.surfaceTexture,
+                    isDark = isDark,
+                    tintColor = MaterialTheme.colorScheme.primary
+                )
         ) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
@@ -1185,10 +1204,21 @@ fun EmergencySosFab(
 
 @Composable
 fun CategoryCard(category: Category, onClick: () -> Unit) {
+    val isDark = LocalIsDarkTheme.current
+    val themeExtras = LocalLabThemeExtras.current
     val isGradient = category.gradientColors != null
     val isWellness = category.id == "wellness" || category.name.contains("Wellness", ignoreCase = true)
     val activeTimelineSession by com.example.ui.wellness.timeline.LabTimelineSessionManager.activeSession.collectAsStateWithLifecycle()
     val activeTimelineSeconds by com.example.ui.wellness.timeline.LabTimelineSessionManager.elapsedSeconds.collectAsStateWithLifecycle()
+
+    val harmonizedContainerColor = if (isGradient) {
+        Color.Transparent
+    } else if (isDark) {
+        lerp(MaterialTheme.colorScheme.surface, themeExtras.cardTintBlend, 0.10f)
+    } else {
+        val blendFraction = if (themeExtras.palette == AppScientificPalette.CLASSIC_LABCALC) 0.08f else 0.10f
+        lerp(category.color, themeExtras.cardTintBlend, blendFraction)
+    }
 
     Card(
         modifier = Modifier
@@ -1198,20 +1228,21 @@ fun CategoryCard(category: Category, onClick: () -> Unit) {
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isGradient) Color.Transparent else category.color
-        )
+            containerColor = harmonizedContainerColor
+        ),
+        border = if (!isGradient && isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) else null
     ) {
-        val backgroundModifier = if (isGradient && category.gradientColors != null) {
+        val backgroundModifier = if (isGradient) {
             Modifier
                 .fillMaxSize()
-                .background(Brush.linearGradient(category.gradientColors))
+                .background(themeExtras.heroGradient)
         } else {
             Modifier.fillMaxSize()
         }
 
-        val contentTextColor = if (isGradient) Color.White else TextDark
-        val iconTint = if (isGradient) Color.White else TextDark
-        val iconBg = if (isGradient) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.6f)
+        val contentTextColor = if (isGradient) Color.White else if (isDark) MaterialTheme.colorScheme.onSurface else TextDark
+        val iconTint = if (isGradient) Color.White else if (isDark) MaterialTheme.colorScheme.primary else TextDark
+        val iconBg = if (isGradient) Color.White.copy(alpha = 0.25f) else if (isDark) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.6f)
 
         Column(
             modifier = backgroundModifier
@@ -1256,14 +1287,14 @@ fun CategoryCard(category: Category, onClick: () -> Unit) {
                 } else if (!category.badge.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isGradient) Color.White.copy(alpha = 0.25f) else PrimaryPurple.copy(alpha = 0.12f)
+                        color = if (isGradient) Color.White.copy(alpha = 0.25f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                     ) {
                         Text(
                             text = category.badge,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (isGradient) Color.White else PrimaryPurple,
+                            color = if (isGradient) Color.White else MaterialTheme.colorScheme.primary,
                             fontSize = 10.sp
                         )
                     }
@@ -1339,11 +1370,13 @@ fun CategoryListScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (category != null) {
+                            val themeExtras = LocalLabThemeExtras.current
                             val isGradient = category.gradientColors != null
-                            val headerBg = if (isGradient && category.gradientColors != null) {
-                                Brush.linearGradient(category.gradientColors)
+                            val harmonizedCategoryColor = lerp(category.color, themeExtras.cardTintBlend, 0.10f)
+                            val headerBg = if (isGradient) {
+                                themeExtras.heroGradient
                             } else {
-                                Brush.linearGradient(listOf(category.color, category.color))
+                                Brush.linearGradient(listOf(harmonizedCategoryColor, harmonizedCategoryColor))
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -1356,7 +1389,7 @@ fun CategoryListScreen(
                                     Icon(
                                         category.icon,
                                         contentDescription = null,
-                                        tint = if (isGradient) Color.White else PrimaryPurple,
+                                        tint = if (isGradient) Color.White else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -1419,13 +1452,20 @@ fun CategoryListScreen(
                 }
             )
         },
-        containerColor = BackgroundLight
+        containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
         if (category != null) {
+            val themeExtras = LocalLabThemeExtras.current
+            val isDark = LocalIsDarkTheme.current
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding),
+                    .padding(padding)
+                    .labSurfaceTexture(
+                        textureType = themeExtras.surfaceTexture,
+                        isDark = isDark,
+                        tintColor = MaterialTheme.colorScheme.primary
+                    ),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
             ) {
                 if (isAiCategory) {

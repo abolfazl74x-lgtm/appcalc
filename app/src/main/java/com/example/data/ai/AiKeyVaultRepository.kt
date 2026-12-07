@@ -55,6 +55,12 @@ class AiKeyVaultRepository private constructor(context: Context) {
         return AiProviderId.fromId(saved)
     }
 
+    fun reloadFromPreferences() {
+        migrateLegacyGeminiModelIfNeeded()
+        _activeProvider.value = loadActiveProvider()
+        _lastUpdateTrigger.value = System.currentTimeMillis()
+    }
+
     fun setActiveProvider(provider: AiProviderId) {
         prefs.edit().putString(KEY_ACTIVE_PROVIDER, provider.id).apply()
         _activeProvider.value = provider

@@ -48,6 +48,10 @@ fun TargetPhAdjusterScreen(
     val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
 
+    LaunchedEffect(Unit) {
+        viewModel.attachPreferences(context)
+    }
+
     var showTheoryModal by remember { mutableStateOf(false) }
 
     if (showTheoryModal) {

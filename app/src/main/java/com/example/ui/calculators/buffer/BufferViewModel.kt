@@ -63,6 +63,10 @@ data class BufferRecipe(
 
 data class BufferUiState(
     val buffer: BufferRecipe? = null,
+    val isComplexBuffer: Boolean = false,
+    val complexDefinition: ComplexBufferDefinition? = null,
+    val complexResult: ComplexBufferCalculationResult? = null,
+    val checkedComponentIds: Set<String> = emptySet(),
     val prepMethod: BufferPrepMethod = BufferPrepMethod.TWO_COMPONENT,
     val selectedPrecursorForm: PrecursorForm = PrecursorForm.ACIDIC,
     val precursorOptions: List<PrecursorOption> = emptyList(),
@@ -87,15 +91,25 @@ class BufferViewModel : ViewModel() {
     val prepMethod = MutableStateFlow(BufferPrepMethod.TWO_COMPONENT)
     val selectedPrecursorForm = MutableStateFlow(PrecursorForm.ACIDIC)
     val volume = MutableStateFlow("1.0") // Liters
-    val molarity = MutableStateFlow("0.1") // Molar
+    val molarity = MutableStateFlow("0.1") // Molar (Target Molarity (M) for all buffers)
     val targetPh = MutableStateFlow("")
     val customMwA = MutableStateFlow("")
     val customMwB = MutableStateFlow("")
     val customPrecursorMw = MutableStateFlow("")
     val titrantMolarity = MutableStateFlow("1.0") // Molar (e.g., 1M NaOH or 1M HCl)
+    val checkedComponentIds = MutableStateFlow<Set<String>>(emptySet())
 
     fun setBuffer(id: String) {
         _bufferId.value = id
+        checkedComponentIds.value = emptySet()
+
+        val complexDef = ComplexBufferEngine.getDefinition(id)
+        if (complexDef != null) {
+            targetPh.value = String.format(Locale.US, "%.1f", complexDef.defaultPh)
+            molarity.value = ComplexBufferEngine.formatNum(complexDef.effectiveMolarityAt1X)
+            return
+        }
+
         val buffer = bufferDatabase.find { it.id == id }
         if (buffer != null) {
             targetPh.value = String.format(Locale.US, "%.2f", buffer.defaultPka)
@@ -110,6 +124,14 @@ class BufferViewModel : ViewModel() {
 
     fun setPrepMethod(method: BufferPrepMethod) {
         prepMethod.value = method
+    }
+
+    fun toggleChecklistItem(componentId: String) {
+        val current = checkedComponentIds.value.toMutableSet()
+        if (!current.add(componentId)) {
+            current.remove(componentId)
+        }
+        checkedComponentIds.value = current
     }
 
     fun selectPrecursorForm(form: PrecursorForm) {
@@ -129,7 +151,8 @@ class BufferViewModel : ViewModel() {
         customMwA,
         customMwB,
         customPrecursorMw,
-        titrantMolarity
+        titrantMolarity,
+        checkedComponentIds
     ) { args ->
         val id = args[0] as String?
         val method = args[1] as BufferPrepMethod
@@ -141,6 +164,58 @@ class BufferViewModel : ViewModel() {
         val mwBStr = args[7] as String
         val precursorMwStr = args[8] as String
         val titrantMolStr = args[9] as String
+        @Suppress("UNCHECKED_CAST")
+        val checkedIds = args[10] as Set<String>
+
+        // Check Complex & Biological Buffers first
+        val complexDef = ComplexBufferEngine.getDefinition(id)
+        if (complexDef != null) {
+            val vol = volStr.toDoubleOrNull()
+            val mol = molStr.toDoubleOrNull()
+            val ph = phStr.toDoubleOrNull() ?: complexDef.defaultPh
+
+            if (vol != null && mol != null && vol > 0.0 && mol > 0.0) {
+                val calcResult = ComplexBufferEngine.calculate(
+                    definition = complexDef,
+                    volumeLiters = vol,
+                    targetMolarity = mol,
+                    targetPh = ph
+                )
+                val activePka = complexDef.pKas.minByOrNull { abs(it - ph) } ?: complexDef.defaultPh
+                val h = 10.0.pow(-ph)
+                val capacity = complexDef.pKas.sumOf { pKa ->
+                    val ka = 10.0.pow(-pKa)
+                    2.303 * mol * (ka * h) / (ka + h).pow(2)
+                }
+
+                val isWideRange = ComplexBufferEngine.isWideRangeUniversalBuffer(complexDef.id)
+                val isOptimal = if (isWideRange) {
+                    ph in 2.0..13.0
+                } else {
+                    calcResult?.isOptimalPh ?: (ph in complexDef.minPh..complexDef.maxPh)
+                }
+
+                return@combine BufferUiState(
+                    isComplexBuffer = true,
+                    complexDefinition = complexDef,
+                    complexResult = calcResult,
+                    checkedComponentIds = checkedIds,
+                    activePka = activePka,
+                    bufferCapacity = format(capacity),
+                    isOptimalRange = isOptimal,
+                    isCalculated = calcResult != null
+                )
+            } else {
+                return@combine BufferUiState(
+                    isComplexBuffer = true,
+                    complexDefinition = complexDef,
+                    complexResult = null,
+                    checkedComponentIds = checkedIds,
+                    activePka = complexDef.defaultPh,
+                    isCalculated = false
+                )
+            }
+        }
 
         val buffer = bufferDatabase.find { it.id == id }
         if (buffer == null) return@combine BufferUiState()
@@ -183,13 +258,8 @@ class BufferViewModel : ViewModel() {
             val massB = concB * vol * mwB
 
             // Single Precursor + Titrant calculations
-            // 1. Total moles of the buffer system required (Total Molarity * Final Volume)
             val totalMoles = mol * vol
-            // 2. Exact Mass of the selected starting precursor needed to supply ALL of those moles
             val precursorMass = totalMoles * precursorMw
-            // 3. Theoretical moles of specific titrant required based on Henderson-Hasselbalch:
-            //    - Starting with Acidic form (HA): titrate with Strong Base to form [A-] = totalMoles * (R / (1 + R))
-            //    - Starting with Basic/Salt form (A-): titrate with Strong Acid to form [HA] = totalMoles * (1 / (1 + R))
             val titrantFraction = if (precursorForm == PrecursorForm.ACIDIC) {
                 ratio / (1.0 + ratio)
             } else {
@@ -209,11 +279,18 @@ class BufferViewModel : ViewModel() {
                 val ka = 10.0.pow(-pKa)
                 2.303 * mol * (ka * h) / (ka + h).pow(2)
             }
+            val isWideRange = ComplexBufferEngine.isWideRangeUniversalBuffer(buffer.id) ||
+                ComplexBufferEngine.isWideRangeUniversalBuffer(buffer.name)
             val inAnyPkaWindow = buffer.pKas.any { pKa -> ph >= (pKa - 1.0) && ph <= (pKa + 1.0) }
-            val optimal = inAnyPkaWindow || (ph >= buffer.minPh && ph <= buffer.maxPh)
+            val optimal = if (isWideRange) {
+                ph in 2.0..13.0
+            } else {
+                inAnyPkaWindow || (ph >= buffer.minPh && ph <= buffer.maxPh)
+            }
 
             BufferUiState(
                 buffer = buffer,
+                isComplexBuffer = false,
                 prepMethod = method,
                 selectedPrecursorForm = precursorForm,
                 precursorOptions = buffer.precursorOptions,
@@ -235,6 +312,7 @@ class BufferViewModel : ViewModel() {
         } else {
             BufferUiState(
                 buffer = buffer,
+                isComplexBuffer = false,
                 prepMethod = method,
                 selectedPrecursorForm = precursorForm,
                 precursorOptions = buffer.precursorOptions,
@@ -258,6 +336,11 @@ class BufferViewModel : ViewModel() {
     }
 
     companion object {
+        val complexBufferDatabase: List<ComplexBufferDefinition>
+            get() = ComplexBufferEngine.complexBuffers
+
+        val simpleBufferDatabase: List<BufferRecipe>
+            get() = bufferDatabase.filterNot { ComplexBufferEngine.isComplexBuffer(it.id) }
         val bufferDatabase = listOf(
             BufferRecipe(
                 id = "popso",

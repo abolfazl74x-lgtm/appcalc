@@ -321,5 +321,27 @@ class TargetPhAdjusterEngineTest {
         assertNotNull(recalculated)
         assertEquals(actualVolumeMl, recalculated!!.volumeMl, 1e-6)
     }
+
+    @Test
+    fun testWideRangeUniversalBuffers_NoCapacityExceededOrOptimalWarning_2To13() {
+        for (bufferName in listOf("Boric Acid-Phosphate Buffer", "Britton-Robinson Buffer (Universal Buffer)")) {
+            for (targetPh in listOf(2.0, 4.0, 9.5, 11.5, 12.32, 13.0)) {
+                val result = TargetPhAdjusterEngine.calculateBufferedAdjustment(
+                    initialVolumeMl = 500.0,
+                    initialPh = 8.0,
+                    targetPh = targetPh,
+                    stockMolarity = 1.0,
+                    bufferPka = 7.20,
+                    bufferMolarity = 0.10,
+                    bufferName = bufferName
+                )
+                assertNotNull(result)
+                assertNull("Expected no error for $bufferName at pH $targetPh", result!!.errorMessage)
+                assertFalse("Expected optimal range for $bufferName at pH $targetPh", result.isOutsideOptimalBufferingRange)
+                assertNull("Expected no warning for $bufferName at pH $targetPh", result.bufferCapacityWarning)
+                assertTrue("Expected positive volume for $bufferName at pH $targetPh", result.volumeMl > 0.0)
+            }
+        }
+    }
 }
 

@@ -1,5 +1,7 @@
 package com.example.ui.calculators.phadjuster
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,11 +33,91 @@ data class TargetPhAdjusterUiState(
 
 class TargetPhAdjusterViewModel : ViewModel() {
 
+    private var prefs: SharedPreferences? = null
+
     private val _uiState = MutableStateFlow(TargetPhAdjusterUiState())
     val uiState: StateFlow<TargetPhAdjusterUiState> = _uiState.asStateFlow()
 
     init {
         recalculate()
+    }
+
+    fun attachPreferences(context: Context) {
+        if (prefs == null) {
+            prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            loadSavedCalibrationIfPresent()
+        }
+    }
+
+    private fun loadSavedCalibrationIfPresent() {
+        val sp = prefs ?: return
+        val hasCalibration = sp.getBoolean(KEY_HAS_CALIBRATION, false)
+        if (!hasCalibration) return
+        val calibratedM = sp.getString(KEY_CALIBRATED_MOLARITY, null)?.toDoubleOrNull() ?: return
+        val previousM = sp.getString(KEY_PREVIOUS_MOLARITY, null)?.toDoubleOrNull() ?: calibratedM
+        val factor = sp.getString(KEY_CORRECTION_FACTOR, null)?.toDoubleOrNull() ?: 1.0
+        val actualVolMl = sp.getString(KEY_ACTUAL_VOLUME_ML, null)?.toDoubleOrNull() ?: 1.0
+        val nominalInput = sp.getString(KEY_NOMINAL_INPUT, String.format(Locale.US, "%.2f", previousM))
+            ?: String.format(Locale.US, "%.2f", previousM)
+        val stockInput = sp.getString(KEY_STOCK_INPUT, String.format(Locale.US, "%.3f", calibratedM))
+            ?: String.format(Locale.US, "%.3f", calibratedM)
+
+        val restoredInfo = StockCalibrationInfo(
+            calibratedMolarity = calibratedM,
+            previousMolarity = previousM,
+            correctionFactor = factor,
+            actualVolumeMl = actualVolMl
+        )
+        _uiState.update {
+            it.copy(
+                stockMolarityInput = stockInput,
+                nominalStockMolarityInput = nominalInput,
+                calibrationInfo = restoredInfo
+            )
+        }
+        recalculate()
+    }
+
+    private fun saveCalibrationToPreferences(
+        calibInfo: StockCalibrationInfo?,
+        stockInput: String,
+        nominalInput: String
+    ) {
+        val sp = prefs ?: return
+        if (calibInfo == null) {
+            sp.edit()
+                .putBoolean(KEY_HAS_CALIBRATION, false)
+                .remove(KEY_CALIBRATED_MOLARITY)
+                .remove(KEY_PREVIOUS_MOLARITY)
+                .remove(KEY_CORRECTION_FACTOR)
+                .remove(KEY_ACTUAL_VOLUME_ML)
+                .putString(KEY_STOCK_INPUT, stockInput)
+                .putString(KEY_NOMINAL_INPUT, nominalInput)
+                .apply()
+        } else {
+            sp.edit()
+                .putBoolean(KEY_HAS_CALIBRATION, true)
+                .putString(KEY_CALIBRATED_MOLARITY, calibInfo.calibratedMolarity.toString())
+                .putString(KEY_PREVIOUS_MOLARITY, calibInfo.previousMolarity.toString())
+                .putString(KEY_CORRECTION_FACTOR, calibInfo.correctionFactor.toString())
+                .putString(KEY_ACTUAL_VOLUME_ML, calibInfo.actualVolumeMl.toString())
+                .putString(KEY_STOCK_INPUT, stockInput)
+                .putString(KEY_NOMINAL_INPUT, nominalInput)
+                .putLong(KEY_CALIBRATED_TIMESTAMP, System.currentTimeMillis())
+                .apply()
+        }
+    }
+
+    companion object {
+        const val PREFS_NAME = "target_ph_adjuster_prefs"
+        const val KEY_HAS_CALIBRATION = "has_empirical_calibration"
+        const val KEY_CALIBRATED_MOLARITY = "calibrated_molarity"
+        const val KEY_PREVIOUS_MOLARITY = "previous_molarity"
+        const val KEY_CORRECTION_FACTOR = "correction_factor"
+        const val KEY_ACTUAL_VOLUME_ML = "actual_volume_ml"
+        const val KEY_STOCK_INPUT = "stock_molarity_input"
+        const val KEY_NOMINAL_INPUT = "nominal_stock_molarity_input"
+        const val KEY_CALIBRATED_TIMESTAMP = "calibrated_timestamp"
     }
 
     fun setFromNavigation(
@@ -102,6 +184,7 @@ class TargetPhAdjusterViewModel : ViewModel() {
                 calibrationInfo = null
             )
         }
+        saveCalibrationToPreferences(null, input, input)
         recalculate()
     }
 
@@ -164,6 +247,7 @@ class TargetPhAdjusterViewModel : ViewModel() {
                 actualVolumeError = null
             )
         }
+        saveCalibrationToPreferences(calibResult, formattedActualMolarity, savedNominal)
         recalculate()
     }
 
@@ -172,6 +256,7 @@ class TargetPhAdjusterViewModel : ViewModel() {
      * when switching to a fresh reagent bottle.
      */
     fun resetStockCalibration() {
+        val nominal = _uiState.value.nominalStockMolarityInput
         _uiState.update {
             it.copy(
                 stockMolarityInput = it.nominalStockMolarityInput,
@@ -180,6 +265,7 @@ class TargetPhAdjusterViewModel : ViewModel() {
                 actualVolumeError = null
             )
         }
+        saveCalibrationToPreferences(null, nominal, nominal)
         recalculate()
     }
 
