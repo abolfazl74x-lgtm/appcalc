@@ -991,6 +991,7 @@ class BackupRestoreManager(private val context: Context) {
             "lab_calc_sheets_prefs",
             "calibration_sessions_prefs",
             "ph_strip_profiles_prefs",
+            "tlc_profiles_prefs",
             "stoichiometry_prefs",
             "lab_multi_timer_prefs",
             "lab_flow_prefs",

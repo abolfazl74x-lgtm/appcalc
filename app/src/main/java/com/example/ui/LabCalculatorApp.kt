@@ -1641,6 +1641,18 @@ fun LabCalculatorApp() {
                 onBack = { navController.navigateUp() }
             )
         }
+        composable("tlc_analyzer") {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val viewModel: com.example.ui.calculators.tlc.TlcAnalyzerViewModel = viewModel(
+                factory = com.example.ui.calculators.tlc.TlcAnalyzerViewModelFactory(
+                    context.applicationContext as android.app.Application
+                )
+            )
+            com.example.ui.calculators.tlc.TlcAnalyzerScreen(
+                viewModel = viewModel,
+                onBack = { navController.navigateUp() }
+            )
+        }
         composable("lab_pomodoro") {
             val viewModel: LabPomodoroViewModel = viewModel()
             LabPomodoroScreen(

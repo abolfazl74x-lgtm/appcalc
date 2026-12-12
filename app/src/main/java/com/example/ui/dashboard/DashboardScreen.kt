@@ -790,6 +790,12 @@ val categories = listOf(
         icon = Icons.Default.Visibility,
         color = Color(0xFFE8F5E9),
         calculators = listOf(
+            CalculatorItem(
+                name = "TLC Analyzer",
+                route = "tlc_analyzer",
+                icon = Icons.Default.Layers,
+                subtitle = "Thin-Layer Chromatography Rf, polarity ranking & reaction progress timeline"
+            ),
             CalculatorItem("31P / 19F NMR Analyzer", "heteroatom_nmr_analyzer"),
             CalculatorItem("13C-NMR Analyzer", "carbon_nmr_analyzer"),
             CalculatorItem("1H-NMR Peak Analyzer", "nmr_analyzer"),

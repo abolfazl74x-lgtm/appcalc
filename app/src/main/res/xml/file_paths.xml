@@ -2,6 +2,7 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <root-path name="root" path="." />
     <files-path name="internal_files" path="." />
+    <files-path name="tlc_images" path="tlc_images/" />
     <files-path name="camera_files" path="." />
     <files-path name="timelapse_videos" path="." />
     <cache-path name="internal_cache" path="." />

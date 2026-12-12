@@ -428,7 +428,16 @@ val STANDALONE_LAB_TOOLS = listOf(
         category = "Physical"
     ),
 
-    // 4. Spectroscopy & Analysis (10 tools)
+    // 4. Spectroscopy & Analysis (11 tools)
+    StandaloneLabTool(
+        id = "tlc_analyzer",
+        title = "TLC Analyzer",
+        subtitle = "Thin-Layer Chromatography Rf, polarity ranking & reaction timeline",
+        route = "tlc_analyzer?importMode=true",
+        icon = Icons.Default.Biotech,
+        testTag = "tool_item_tlc_analyzer",
+        category = "Spectroscopy"
+    ),
     StandaloneLabTool(
         id = "nmr_analyzer",
         title = "1H NMR Peak Analyzer",

@@ -23,6 +23,11 @@ import com.example.ui.calculators.multitimer.TimerEntity
 import com.example.ui.calculators.phstrip.PhCalibrationDao
 import com.example.ui.calculators.phstrip.PhReferenceEntity
 import com.example.ui.calculators.phstrip.PhReferenceTypeConverters
+import com.example.ui.calculators.tlc.TlcDao
+import com.example.ui.calculators.tlc.TlcPlateEntry
+import com.example.ui.calculators.tlc.TlcReactionProfile
+import com.example.ui.calculators.tlc.TlcSpot
+import com.example.ui.calculators.tlc.TlcTypeConverters
 
 @Database(
     entities = [
@@ -44,9 +49,12 @@ import com.example.ui.calculators.phstrip.PhReferenceTypeConverters
         FolderEntity::class,
         PaperFtsEntity::class,
         PageFtsEntity::class,
-        CalcTapeEntity::class
+        CalcTapeEntity::class,
+        TlcReactionProfile::class,
+        TlcPlateEntry::class,
+        TlcSpot::class
     ],
-    version = 26,
+    version = 27,
     exportSchema = false
 )
 @TypeConverters(
@@ -56,7 +64,8 @@ import com.example.ui.calculators.phstrip.PhReferenceTypeConverters
     TimerConverters::class,
     WorkflowNodeTypeConverters::class,
     WorkflowTypeConverters::class,
-    CalcTapeConverters::class
+    CalcTapeConverters::class,
+    TlcTypeConverters::class
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chemicalMaterialDao(): ChemicalMaterialDao
@@ -75,6 +84,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun referenceDao(): ReferenceDao
     abstract fun phCalibrationDao(): PhCalibrationDao
     abstract fun calcTapeDao(): CalcTapeDao
+    abstract fun tlcDao(): TlcDao
 
     companion object {
         @Volatile

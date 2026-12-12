@@ -66,6 +66,67 @@ object DatabaseProvider {
         }
     }
 
+    val MIGRATION_26_27 = object : Migration(26, 27) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            try {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tlc_reaction_profiles` (
+                        `id` TEXT NOT NULL,
+                        `reactionName` TEXT NOT NULL,
+                        `solventSystem` TEXT NOT NULL,
+                        `stationaryPhase` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            } catch (_: Exception) {}
+            try {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tlc_plate_entries` (
+                        `id` TEXT NOT NULL,
+                        `profileId` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `timeLabel` TEXT NOT NULL,
+                        `imagePath` TEXT NOT NULL,
+                        `baselineY` REAL NOT NULL,
+                        `solventFrontY` REAL NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `estimatedProgressPercent` INTEGER,
+                        `progressStatus` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tlc_plate_entries_profileId` ON `tlc_plate_entries` (`profileId`)")
+            } catch (_: Exception) {}
+            try {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tlc_spots` (
+                        `id` TEXT NOT NULL,
+                        `plateId` TEXT NOT NULL,
+                        `x` REAL NOT NULL,
+                        `y` REAL NOT NULL,
+                        `radius` REAL NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `lane` TEXT NOT NULL,
+                        `rfValue` REAL NOT NULL,
+                        `relativeIntensity` REAL NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tlc_spots_plateId` ON `tlc_spots` (`plateId`)")
+            } catch (_: Exception) {}
+        }
+    }
+
     fun getDatabase(context: Context): AppDatabase {
         return INSTANCE ?: synchronized(this) {
             val instance = Room.databaseBuilder(
@@ -73,7 +134,15 @@ object DatabaseProvider {
                 AppDatabase::class.java,
                 "lab_calc_database"
             )
-            .addMigrations(MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26)
+            .addMigrations(
+                MIGRATION_19_20,
+                MIGRATION_20_21,
+                MIGRATION_21_22,
+                MIGRATION_23_24,
+                MIGRATION_24_25,
+                MIGRATION_25_26,
+                MIGRATION_26_27
+            )
             .fallbackToDestructiveMigration()
             .build()
             INSTANCE = instance

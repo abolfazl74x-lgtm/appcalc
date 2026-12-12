@@ -153,6 +153,7 @@ object ToolSearchCatalog {
                     "offline_sds" -> Icons.Default.MenuBook
                     "calibration_curve" -> Icons.Default.Timeline
                     "ph_strip_analyzer" -> Icons.Default.Colorize
+                    "tlc_analyzer" -> Icons.Default.Layers
                     "stopwatch" -> Icons.Default.Timer
                     "multitimer" -> Icons.Default.HourglassTop
                     "unit_converter" -> Icons.Default.Calculate
@@ -165,6 +166,7 @@ object ToolSearchCatalog {
 
                 val keywords = mutableListOf<String>()
                 when (calc.route) {
+                    "tlc_analyzer" -> keywords.addAll(listOf("TLC", "thin layer chromatography", "Rf", "retention factor", "silica", "C18", "polarity", "solvent front", "baseline", "spot", "reaction monitoring", "eluent"))
                     "molarity" -> keywords.addAll(listOf("molar", "volume", "concentration", "solute", "solution", "mol/L", "mass", "MW"))
                     "buffer_ph" -> keywords.addAll(listOf("henderson", "hasselbalch", "buffer", "pH", "pKa", "acid", "conjugate base", "salt", "pOH"))
                     "ph_h_ion" -> keywords.addAll(listOf("pH", "pOH", "hydrogen", "hydronium", "hydroxide", "H+", "OH-", "acid", "base", "acidity"))
