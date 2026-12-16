@@ -26,6 +26,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -57,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -142,7 +144,10 @@ data class Bond(
 
 enum class ArrowType {
     STRAIGHT_REACTION,
+    EQUILIBRIUM,
+    RESONANCE,
     CURVED_MECHANISM,
+    RADICAL_FISHHOOK,
     SMART_MECHANISM,
     ARROW_MANUAL_4PT
 }
@@ -192,7 +197,10 @@ enum class Tool(val label: String, val badge: String) {
     RING_5("Cyclopent", "⬠"),
     RING_CHAIR("Chair", "⏢"),
     ARROW_STRAIGHT("Rxn Arrow", "→"),
+    ARROW_EQUILIBRIUM("Equilibrium", "⇌"),
+    ARROW_RESONANCE("Resonance", "↔"),
     ARROW_CURVED("Mech Arrow", "↷"),
+    ARROW_RADICAL("Radical (1e⁻)", "⇀"),
     ARROW_SMART_MECHANISM("Smart Mech", "⤻"),
     ARROW_MANUAL_4PT("4-Pt Arrow", "⤼"),
     ATOM_C("Carbon", "C"),
@@ -252,7 +260,10 @@ enum class MenuCategory(
         defaultBadge = "→",
         tools = listOf(
             Tool.ARROW_STRAIGHT,
+            Tool.ARROW_EQUILIBRIUM,
+            Tool.ARROW_RESONANCE,
             Tool.ARROW_CURVED,
+            Tool.ARROW_RADICAL,
             Tool.ARROW_SMART_MECHANISM,
             Tool.ARROW_MANUAL_4PT
         )
@@ -481,15 +492,18 @@ fun StructureAnalyzerScreen(
         val trimmed = rawSmiles.trim()
         if (trimmed.isEmpty()) return
 
-        val viewportCenter = mapToCanvas(
-            Offset(
-                x = canvasViewportSize.width / 2f,
-                y = canvasViewportSize.height / 2f
-            )
+        val wasEmpty = currentGraph.atoms.isEmpty() &&
+            currentGraph.arrows.isEmpty() &&
+            currentGraph.brackets.isEmpty()
+
+        val screenCenter = Offset(
+            x = canvasViewportSize.width / 2f,
+            y = canvasViewportSize.height / 2f
         )
+        val targetCenter = if (wasEmpty) screenCenter else mapToCanvas(screenCenter)
         val parsedSubgraph = parseSmilesToGraph(
             smiles = trimmed,
-            startOffset = viewportCenter
+            startOffset = targetCenter
         )
         if (parsedSubgraph.atoms.isEmpty()) {
             Toast.makeText(
@@ -505,8 +519,8 @@ fun StructureAnalyzerScreen(
         var nextBondId = currentGraph.nextBondId
         val idMap = mutableMapOf<Int, Int>()
 
-        // If existing atoms are near viewportCenter, nudge the imported subgraph slightly if needed
-        val overlapOffset = if (currentGraph.atoms.any { existing ->
+        // If existing atoms are near targetCenter, nudge the imported subgraph slightly if needed
+        val overlapOffset = if (!wasEmpty && currentGraph.atoms.any { existing ->
                 parsedSubgraph.atoms.any { imported ->
                     (existing.position - imported.position).getDistance() < 24f
                 }
@@ -544,6 +558,28 @@ fun StructureAnalyzerScreen(
                 nextBondId = nextBondId
             )
         )
+
+        // Auto-fit & center on canvas when importing onto an empty canvas
+        if (wasEmpty && canvasViewportSize.width > 100f && canvasViewportSize.height > 100f) {
+            val minX = remappedAtoms.minOf { it.position.x }
+            val maxX = remappedAtoms.maxOf { it.position.x }
+            val minY = remappedAtoms.minOf { it.position.y }
+            val maxY = remappedAtoms.maxOf { it.position.y }
+            val molW = (maxX - minX) + 140f
+            val molH = (maxY - minY) + 160f
+            val molCenter = Offset((minX + maxX) / 2f, (minY + maxY) / 2f)
+
+            val availW = canvasViewportSize.width * 0.86f
+            val availH = canvasViewportSize.height * 0.74f
+            if (molW > availW || molH > availH) {
+                val fitScale = min(availW / molW, availH / molH).coerceIn(0.35f, 1f)
+                scale = fitScale
+                pan = screenCenter - molCenter * fitScale
+            } else {
+                scale = 1f
+                pan = Offset.Zero
+            }
+        }
 
         pushState(mergedGraph)
         manualCurvePoints.clear()
@@ -615,20 +651,22 @@ fun StructureAnalyzerScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    Column(modifier = Modifier.padding(end = 4.dp)) {
                         Text(
                             text = "MolSketch",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
+                            fontSize = 17.sp,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "2D Structure Editor",
+                            text = "2D Editor",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = PrimaryPurple,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -645,166 +683,210 @@ fun StructureAnalyzerScreen(
                     }
                 },
                 actions = {
-                    if (onMoleculeExported != null) {
-                        Button(
-                            onClick = {
-                                if (hasCanvasContent) {
-                                    val transparentBitmap = generateMoleculeBitmap(
-                                        graph = currentGraph,
-                                        transparentBackground = true
-                                    ).asImageBitmap()
-                                    onMoleculeExported(transparentBitmap)
-                                }
-                            },
-                            enabled = hasCanvasContent,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF059669),
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .padding(end = 4.dp)
-                                .height(34.dp)
-                                .testTag("editor_insert_into_lab_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Insert into Lab",
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Insert into Lab",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                    TextButton(
-                        onClick = { showNmrPredictorSheet = true },
-                        enabled = currentGraph.atoms.isNotEmpty(),
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = Color(0xFF4F46E5)
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("editor_predict_nmr_btn")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(start = 6.dp, end = 4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Science,
-                            contentDescription = "Predict 1H-NMR",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Predict 1H-NMR",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                    }
-                    IconButton(
-                        onClick = { if (canUndo) historyIndex-- },
-                        enabled = canUndo,
-                        modifier = Modifier.testTag("editor_undo_btn")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
-                    }
-                    IconButton(
-                        onClick = { if (canRedo) historyIndex++ },
-                        enabled = canRedo,
-                        modifier = Modifier.testTag("editor_redo_btn")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
-                    }
-                    IconButton(
-                        onClick = {
-                            projectNameInput = if (formulaAndWeight.first.isNotEmpty()) {
-                                "Structure (${formulaAndWeight.first})"
-                            } else {
-                                "My Molecule"
-                            }
-                            showSaveProjectDialog = true
-                        },
-                        enabled = hasCanvasContent,
-                        modifier = Modifier.testTag("editor_save_project_btn")
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = "Save Project")
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { showExportMenu = true },
-                            enabled = hasCanvasContent,
-                            modifier = Modifier.testTag("editor_export_menu_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Export / Share"
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showExportMenu,
-                            onDismissRequest = { showExportMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Save High-Res PNG Image") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Download,
-                                        contentDescription = null
-                                    )
+                        if (onMoleculeExported != null) {
+                            Button(
+                                onClick = {
+                                    if (hasCanvasContent) {
+                                        val transparentBitmap = generateMoleculeBitmap(
+                                            graph = currentGraph,
+                                            transparentBackground = true
+                                        ).asImageBitmap()
+                                        onMoleculeExported(transparentBitmap)
+                                    }
                                 },
                                 enabled = hasCanvasContent,
-                                onClick = {
-                                    showExportMenu = false
-                                    if (hasCanvasContent) {
-                                        val bitmap = generateMoleculeBitmap(currentGraph)
-                                        val saved = saveBitmapToGallery(context, bitmap)
-                                        if (saved) {
-                                            Toast.makeText(
-                                                context,
-                                                "Image saved to Gallery successfully!",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        } else {
-                                            Toast.makeText(
-                                                context,
-                                                "Failed to save image to Gallery",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.testTag("editor_save_png_btn")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Export / Share .mol File (ChemDraw)") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Share,
-                                        contentDescription = null
-                                    )
-                                },
-                                enabled = currentGraph.atoms.isNotEmpty(),
-                                onClick = {
-                                    showExportMenu = false
-                                    if (currentGraph.atoms.isNotEmpty()) {
-                                        exportMolFile(context, currentGraph)
-                                    }
-                                },
-                                modifier = Modifier.testTag("editor_export_mol_btn")
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF059669),
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .height(32.dp)
+                                    .testTag("editor_insert_into_lab_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Insert into Lab",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "Insert",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { showNmrPredictorSheet = true },
+                            enabled = currentGraph.atoms.isNotEmpty(),
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (currentGraph.atoms.isNotEmpty()) {
+                                Color(0xFF4F46E5).copy(alpha = 0.12f)
+                            } else {
+                                Color(0xFF94A3B8).copy(alpha = 0.10f)
+                            },
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .height(32.dp)
+                                .testTag("editor_predict_nmr_btn")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = "¹H-NMR",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = if (currentGraph.atoms.isNotEmpty()) {
+                                        Color(0xFF4F46E5)
+                                    } else {
+                                        Color(0xFF94A3B8)
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { if (canUndo) historyIndex-- },
+                            enabled = canUndo,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("editor_undo_btn")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "Undo",
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = {
-                            showClearCanvasDialog = true
-                        },
-                        enabled = hasCanvasContent,
-                        modifier = Modifier.testTag("editor_clear_btn")
-                    ) {
-                        Icon(Icons.Default.DeleteSweep, contentDescription = "Clear Canvas")
+                        IconButton(
+                            onClick = { if (canRedo) historyIndex++ },
+                            enabled = canRedo,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("editor_redo_btn")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Redo,
+                                contentDescription = "Redo",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                projectNameInput = if (formulaAndWeight.first.isNotEmpty()) {
+                                    "Structure (${formulaAndWeight.first})"
+                                } else {
+                                    "My Molecule"
+                                }
+                                showSaveProjectDialog = true
+                            },
+                            enabled = hasCanvasContent,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("editor_save_project_btn")
+                        ) {
+                            Icon(
+                                Icons.Default.Save,
+                                contentDescription = "Save Project",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showExportMenu = true },
+                                enabled = hasCanvasContent,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("editor_export_menu_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Export / Share",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showExportMenu,
+                                onDismissRequest = { showExportMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Save High-Res PNG Image") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    enabled = hasCanvasContent,
+                                    onClick = {
+                                        showExportMenu = false
+                                        if (hasCanvasContent) {
+                                            val bitmap = generateMoleculeBitmap(currentGraph)
+                                            val saved = saveBitmapToGallery(context, bitmap)
+                                            if (saved) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Image saved to Gallery successfully!",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Failed to save image to Gallery",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("editor_save_png_btn")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export / Share .mol File (ChemDraw)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    enabled = currentGraph.atoms.isNotEmpty(),
+                                    onClick = {
+                                        showExportMenu = false
+                                        if (currentGraph.atoms.isNotEmpty()) {
+                                            exportMolFile(context, currentGraph)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("editor_export_mol_btn")
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                showClearCanvasDialog = true
+                            },
+                            enabled = hasCanvasContent,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("editor_clear_btn")
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteSweep,
+                                contentDescription = "Clear Canvas",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             )
@@ -1066,6 +1148,11 @@ fun StructureAnalyzerScreen(
                         val hitBond = if (hitAtom == null) {
                             findBondNearPoint(latestGraph.atoms, latestGraph.bonds, tapPos, 24f)
                         } else null
+                        val hitArrowIdx = if (hitAtom == null && hitBond == null) {
+                            latestGraph.arrows.indexOfFirst { ar ->
+                                isPointNearArrow(tapPos, ar, latestGraph.atoms, latestGraph.bonds, 28f)
+                            }.takeIf { it >= 0 }
+                        } else null
                         if (hitAtom != null) {
                             selectedAtomIds = if (hitAtom.id in selectedAtomIds) {
                                 selectedAtomIds - hitAtom.id
@@ -1074,6 +1161,12 @@ fun StructureAnalyzerScreen(
                             }
                         } else if (hitBond != null) {
                             selectedAtomIds = selectedAtomIds + hitBond.atom1Id + hitBond.atom2Id
+                        } else if (hitArrowIdx != null) {
+                            selectedArrowIndices = if (hitArrowIdx in selectedArrowIndices) {
+                                selectedArrowIndices - hitArrowIdx
+                            } else {
+                                selectedArrowIndices + hitArrowIdx
+                            }
                         } else {
                             selectedAtomIds = emptySet()
                             selectedBracketIndices = emptySet()
@@ -1161,11 +1254,12 @@ fun StructureAnalyzerScreen(
                             }
                             val isCloseToSelectedArrow = selectedArrowIndices.any { idx ->
                                 val ar = latestGraph.arrows.getOrNull(idx) ?: return@any false
-                                val minX = minOf(ar.p0.x, ar.p1.x, ar.p2.x, ar.p3.x) - 35f
-                                val minY = minOf(ar.p0.y, ar.p1.y, ar.p2.y, ar.p3.y) - 35f
-                                val maxX = maxOf(ar.p0.x, ar.p1.x, ar.p2.x, ar.p3.x) + 35f
-                                val maxY = maxOf(ar.p0.y, ar.p1.y, ar.p2.y, ar.p3.y) + 35f
-                                val bounds = Rect(minX, minY, maxX, maxY)
+                                val bounds = computeArrowBoundingRect(
+                                    arrow = ar,
+                                    atoms = latestGraph.atoms,
+                                    bonds = latestGraph.bonds,
+                                    padding = 35f
+                                )
                                 bounds.contains(startOffset) || isPointNearArrow(
                                     startOffset,
                                     ar,
@@ -1199,7 +1293,10 @@ fun StructureAnalyzerScreen(
                             dragSnappedTargetAtom = null
                         }
                         Tool.ARROW_STRAIGHT,
+                        Tool.ARROW_EQUILIBRIUM,
+                        Tool.ARROW_RESONANCE,
                         Tool.ARROW_CURVED,
+                        Tool.ARROW_RADICAL,
                         Tool.ARROW_SMART_MECHANISM -> {
                             // Arrow tool selected: do NOT create atoms or bonds
                             bracketDragStart = null
@@ -1363,8 +1460,10 @@ fun StructureAnalyzerScreen(
 
                             val newlySelectedArrows = mutableSetOf<Int>()
                             latestGraph.arrows.forEachIndexed { index, arrow ->
+                                val midPoint = (arrow.start + arrow.end) * 0.5f
                                 if (isPointInPolygon(arrow.start, polygon) ||
-                                    isPointInPolygon(arrow.end, polygon)
+                                    isPointInPolygon(arrow.end, polygon) ||
+                                    isPointInPolygon(midPoint, polygon)
                                 ) {
                                     newlySelectedArrows.add(index)
                                 }
@@ -1401,11 +1500,7 @@ fun StructureAnalyzerScreen(
                     if (aStart != null && aEnd != null &&
                         (aEnd - aStart).getDistance() >= 20f
                     ) {
-                        val arrowType = when (latestTool) {
-                            Tool.ARROW_SMART_MECHANISM -> ArrowType.SMART_MECHANISM
-                            Tool.ARROW_CURVED -> ArrowType.CURVED_MECHANISM
-                            else -> ArrowType.STRAIGHT_REACTION
-                        }
+                        val arrowType = toolToArrowType(latestTool)
                         val newArrow = Arrow(
                             start = aStart,
                             end = aEnd,
@@ -1562,11 +1657,7 @@ fun StructureAnalyzerScreen(
                         val aStart = arrowDragStart
                         val aEnd = arrowDragEnd
                         if (aStart != null && aEnd != null && (aEnd - aStart).getDistance() >= 8f) {
-                            val previewType = when (selectedTool) {
-                                Tool.ARROW_SMART_MECHANISM -> ArrowType.SMART_MECHANISM
-                                Tool.ARROW_CURVED -> ArrowType.CURVED_MECHANISM
-                                else -> ArrowType.STRAIGHT_REACTION
-                            }
+                            val previewType = toolToArrowType(selectedTool)
                             drawReactionOrMechanismArrow(
                                 arrow = Arrow(start = aStart, end = aEnd, type = previewType),
                                 atoms = currentGraph.atoms,
@@ -1696,20 +1787,22 @@ fun StructureAnalyzerScreen(
                                         radius = 22f,
                                         center = arrow.end
                                     )
-                                    val minX = minOf(arrow.p0.x, arrow.p1.x, arrow.p2.x, arrow.p3.x) - 12f
-                                    val minY = minOf(arrow.p0.y, arrow.p1.y, arrow.p2.y, arrow.p3.y) - 12f
-                                    val maxX = maxOf(arrow.p0.x, arrow.p1.x, arrow.p2.x, arrow.p3.x) + 12f
-                                    val maxY = maxOf(arrow.p0.y, arrow.p1.y, arrow.p2.y, arrow.p3.y) + 12f
+                                    val bounds = computeArrowBoundingRect(
+                                        arrow = arrow,
+                                        atoms = currentGraph.atoms,
+                                        bonds = currentGraph.bonds,
+                                        padding = 12f
+                                    )
                                     drawRect(
                                         color = Color(0xFF3B82F6).copy(alpha = 0.14f),
-                                        topLeft = Offset(minX, minY),
-                                        size = Size(maxX - minX, maxY - minY),
+                                        topLeft = bounds.topLeft,
+                                        size = bounds.size,
                                         style = Fill
                                     )
                                     drawRect(
                                         color = Color.Blue.copy(alpha = 0.5f),
-                                        topLeft = Offset(minX, minY),
-                                        size = Size(maxX - minX, maxY - minY),
+                                        topLeft = bounds.topLeft,
+                                        size = bounds.size,
                                         style = Stroke(
                                             width = 2f,
                                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f)
@@ -1752,72 +1845,56 @@ fun StructureAnalyzerScreen(
                     }
                 }
 
-                // Top-Right Zoom / Pan Reset Badge (shown when zoomed or panned)
-                if (scale != 1f || pan != Offset.Zero) {
-                    Surface(
-                        onClick = {
-                            scale = 1f
-                            pan = Offset.Zero
-                        },
-                        color = Color(0xFF0F172A).copy(alpha = 0.85f),
-                        contentColor = Color.White,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(10.dp)
-                            .testTag("reset_viewport_btn")
-                    ) {
-                        Text(
-                            text = "Zoom: ${(scale * 100).roundToInt()}% • Tap to Reset",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                // Contextual Selection Action Bar (Duplicate & Copy SMILES)
+                // Unified Horizontally Scrollable Top Floating Action Pill Row
+                // Combines Duplicate, Copy SMILES, and Zoom Reset so pills never collide or cover each other.
                 val hasActiveSelection = selectedAtomIds.isNotEmpty() ||
                     selectedBracketIndices.isNotEmpty() ||
                     selectedArrowIndices.isNotEmpty()
-                if (hasActiveSelection) {
+                val isViewportTransformed = scale != 1f || pan != Offset.Zero
+                if (hasActiveSelection || isViewportTransformed) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(10.dp),
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (selectedTool == Tool.SELECT_MOVE) {
-                            ExtendedFloatingActionButton(
+                        if (hasActiveSelection && selectedTool == Tool.SELECT_MOVE) {
+                            Surface(
                                 onClick = { duplicateSelectedSubgraph() },
-                                icon = {
+                                color = Color(0xFF4F46E5),
+                                contentColor = Color.White,
+                                shape = RoundedCornerShape(12.dp),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("duplicate_selected_btn")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.ContentCopy,
                                         contentDescription = "Duplicate Selected",
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                },
-                                text = {
                                     Text(
                                         text = "Duplicate (${selectedAtomIds.size + selectedBracketIndices.size + selectedArrowIndices.size})",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
-                                },
-                                containerColor = Color(0xFF4F46E5),
-                                contentColor = Color.White,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .height(42.dp)
-                                    .testTag("duplicate_selected_btn")
-                            )
+                                }
+                            }
                         }
 
                         if (selectedAtomIds.isNotEmpty()) {
-                            ExtendedFloatingActionButton(
+                            Surface(
                                 onClick = {
                                     val smiles = generateSmiles(currentGraph, selectedAtomIds)
                                     if (smiles.isNotEmpty()) {
@@ -1830,27 +1907,64 @@ fun StructureAnalyzerScreen(
                                         ).show()
                                     }
                                 },
-                                icon = {
+                                color = Color(0xFF059669),
+                                contentColor = Color.White,
+                                shape = RoundedCornerShape(12.dp),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("copy_smiles_btn")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Science,
                                         contentDescription = "Copy SMILES",
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                },
-                                text = {
                                     Text(
                                         text = "Copy SMILES",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
+                                }
+                            }
+                        }
+
+                        if (isViewportTransformed) {
+                            Surface(
+                                onClick = {
+                                    scale = 1f
+                                    pan = Offset.Zero
                                 },
-                                containerColor = Color(0xFF059669),
+                                color = Color(0xFF0F172A).copy(alpha = 0.88f),
                                 contentColor = Color.White,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                shadowElevation = 3.dp,
                                 modifier = Modifier
-                                    .height(42.dp)
-                                    .testTag("copy_smiles_btn")
-                            )
+                                    .height(38.dp)
+                                    .testTag("reset_viewport_btn")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "${(scale * 100).roundToInt()}% • Reset",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -3168,13 +3282,12 @@ fun findSmartControlPoints(
 }
 
 /**
- * Renders a [ArrowType.STRAIGHT_REACTION], [ArrowType.CURVED_MECHANISM], [ArrowType.SMART_MECHANISM],
- * or [ArrowType.ARROW_MANUAL_4PT] arrow on [DrawScope]:
- * - Arrowhead length is `25f` and uses an open V-shape (chevron) `Path` from `leftCorner` -> `tip` -> `rightCorner`
- *   drawn with `style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)`.
- * - All mechanism arrows ([ArrowType.CURVED_MECHANISM], [ArrowType.SMART_MECHANISM], [ArrowType.ARROW_MANUAL_4PT])
- *   are rendered in [Color.Red] (both shaft curve and chevron arrowhead).
- * - [ArrowType.STRAIGHT_REACTION] remains in the default black/foreground color ([arrowColor]).
+ * Renders reaction, equilibrium, resonance, and curved mechanism/radical arrows on [DrawScope]:
+ * - [ArrowType.STRAIGHT_REACTION], [ArrowType.EQUILIBRIUM], and [ArrowType.RESONANCE] render in
+ *   the foreground reaction color ([arrowColor]).
+ * - All electron-pushing mechanism arrows ([ArrowType.CURVED_MECHANISM], [ArrowType.RADICAL_FISHHOOK],
+ *   [ArrowType.SMART_MECHANISM], [ArrowType.ARROW_MANUAL_4PT]) render in [Color.Red].
+ * - [ArrowType.RADICAL_FISHHOOK] draws a crisp single-sided outer half-barb (fishhook) for 1e⁻ shifts.
  */
 fun DrawScope.drawReactionOrMechanismArrow(
     arrow: Arrow,
@@ -3188,7 +3301,7 @@ fun DrawScope.drawReactionOrMechanismArrow(
     val distance = delta.getDistance()
     if (distance < 6f) return
 
-    val headSize = 25f
+    val headSize = min(25f, distance * 0.42f)
     val headAngleOffsetRad = Math.toRadians(30.0) // +/- 30 degrees offset for left & right corners
     val chevronStroke = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
@@ -3224,6 +3337,78 @@ fun DrawScope.drawReactionOrMechanismArrow(
                 color = reactionColor,
                 style = chevronStroke
             )
+        }
+
+        ArrowType.EQUILIBRIUM -> {
+            val reactionColor = arrowColor
+            val u = delta / distance
+            val upNormal = Offset(u.y, -u.x)      // Top side relative to drag vector u
+            val downNormal = Offset(-u.y, u.x)    // Bottom side relative to drag vector u
+            val halfGap = 5.5f
+            val harpoonLen = min(24f, distance * 0.38f)
+            val harpoonAngleRad = Math.toRadians(28.0)
+            val cosA = cos(harpoonAngleRad).toFloat()
+            val sinA = sin(harpoonAngleRad).toFloat()
+            val shaftStroke = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+            // Top shaft pointing forward (start -> end) with top-side harpoon barb
+            val topStart = start + upNormal * halfGap
+            val topEnd = end + upNormal * halfGap
+            val topBarbTip = topEnd + (Offset(-u.x, -u.y) * cosA + upNormal * sinA) * harpoonLen
+            val topPath = Path().apply {
+                moveTo(topStart.x, topStart.y)
+                lineTo(topEnd.x, topEnd.y)
+                lineTo(topBarbTip.x, topBarbTip.y)
+            }
+            drawPath(path = topPath, color = reactionColor, style = shaftStroke)
+
+            // Bottom shaft pointing backward (end -> start) with bottom-side harpoon barb
+            val botEnd = end + downNormal * halfGap
+            val botStart = start + downNormal * halfGap
+            val botBarbTip = botStart + (u * cosA + downNormal * sinA) * harpoonLen
+            val botPath = Path().apply {
+                moveTo(botEnd.x, botEnd.y)
+                lineTo(botStart.x, botStart.y)
+                lineTo(botBarbTip.x, botBarbTip.y)
+            }
+            drawPath(path = botPath, color = reactionColor, style = shaftStroke)
+        }
+
+        ArrowType.RESONANCE -> {
+            val reactionColor = arrowColor
+            val u = delta / distance
+            val upNormal = Offset(u.y, -u.x)
+            val doubleHeadSize = min(25f, distance * 0.35f)
+            val cosA = cos(headAngleOffsetRad).toFloat()
+            val sinA = sin(headAngleOffsetRad).toFloat()
+
+            drawLine(
+                color = reactionColor,
+                start = start,
+                end = end,
+                strokeWidth = 3.5f,
+                cap = StrokeCap.Round
+            )
+
+            // Full symmetrical arrowhead at end (pointing forward along +u)
+            val endLeft = end + (Offset(-u.x, -u.y) * cosA + upNormal * sinA) * doubleHeadSize
+            val endRight = end + (Offset(-u.x, -u.y) * cosA - upNormal * sinA) * doubleHeadSize
+            val endHeadPath = Path().apply {
+                moveTo(endLeft.x, endLeft.y)
+                lineTo(end.x, end.y)
+                lineTo(endRight.x, endRight.y)
+            }
+            drawPath(path = endHeadPath, color = reactionColor, style = chevronStroke)
+
+            // Full symmetrical arrowhead at start (pointing backward along -u)
+            val startLeft = start + (u * cosA + upNormal * sinA) * doubleHeadSize
+            val startRight = start + (u * cosA - upNormal * sinA) * doubleHeadSize
+            val startHeadPath = Path().apply {
+                moveTo(startLeft.x, startLeft.y)
+                lineTo(start.x, start.y)
+                lineTo(startRight.x, startRight.y)
+            }
+            drawPath(path = startHeadPath, color = reactionColor, style = chevronStroke)
         }
 
         ArrowType.CURVED_MECHANISM -> {
@@ -3266,6 +3451,38 @@ fun DrawScope.drawReactionOrMechanismArrow(
                 path = headPath,
                 color = mechanismColor,
                 style = chevronStroke
+            )
+        }
+
+        ArrowType.RADICAL_FISHHOOK -> {
+            val mechanismColor = Color.Red
+            val mid = (start + end) * 0.5f
+            val u = delta / distance
+            val normal = Offset(u.y, -u.x)
+            val c = mid + normal * (distance * 0.35f)
+
+            // Tangent at t = 1 is proportional to (end - c); outer convex normal is (ty, -tx)
+            val tangent = end - c
+            val tangentDist = tangent.getDistance().coerceAtLeast(1e-4f)
+            val tUnit = tangent / tangentDist
+            val outerNormal = Offset(tUnit.y, -tUnit.x)
+
+            val fishhookLen = min(26f, distance * 0.44f)
+            val fishhookAngleRad = Math.toRadians(34.0)
+            val cosA = cos(fishhookAngleRad).toFloat()
+            val sinA = sin(fishhookAngleRad).toFloat()
+            val outerBarbTip = end + (Offset(-tUnit.x, -tUnit.y) * cosA + outerNormal * sinA) * fishhookLen
+
+            // Continuous curved shaft joined cleanly to the single outer fishhook barb
+            val fishhookPath = Path().apply {
+                moveTo(start.x, start.y)
+                quadraticBezierTo(c.x, c.y, end.x, end.y)
+                lineTo(outerBarbTip.x, outerBarbTip.y)
+            }
+            drawPath(
+                path = fishhookPath,
+                color = mechanismColor,
+                style = Stroke(width = 3.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
 
@@ -3383,30 +3600,14 @@ fun generateMoleculeBitmap(
     val allPoints = buildList {
         graph.atoms.forEach { add(it.position) }
         graph.arrows.forEach { arrow ->
-            add(arrow.p0)
-            add(arrow.p3)
-            when (arrow.type) {
-                ArrowType.CURVED_MECHANISM -> {
-                    val delta = arrow.end - arrow.start
-                    val dist = delta.getDistance()
-                    if (dist > 1f) {
-                        val u = delta / dist
-                        val normal = Offset(u.y, -u.x)
-                        val cp = (arrow.start + arrow.end) * 0.5f + normal * (dist * 0.35f)
-                        add(cp)
-                    }
-                }
-                ArrowType.SMART_MECHANISM -> {
-                    val (c1, c2) = findSmartControlPoints(arrow.start, arrow.end, graph.atoms, graph.bonds)
-                    add(c1)
-                    add(c2)
-                }
-                ArrowType.ARROW_MANUAL_4PT -> {
-                    add(arrow.p1)
-                    add(arrow.p2)
-                }
-                ArrowType.STRAIGHT_REACTION -> Unit
-            }
+            val bounds = computeArrowBoundingRect(
+                arrow = arrow,
+                atoms = graph.atoms,
+                bonds = graph.bonds,
+                padding = 16f
+            )
+            add(bounds.topLeft)
+            add(bounds.bottomRight)
         }
         graph.brackets.forEach { bracket ->
             add(bracket.topLeft)
@@ -4113,12 +4314,23 @@ private fun CategoryDropdownButton(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = displayBadge,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 12.sp,
-                        color = contentColor
-                    )
+                    val activeArrowTool = if (category == MenuCategory.ARROWS) {
+                        if (isActiveCategory) currentTool else Tool.ARROW_STRAIGHT
+                    } else null
+                    if (activeArrowTool != null) {
+                        ArrowToolPreviewIcon(
+                            tool = activeArrowTool,
+                            color = contentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Text(
+                            text = displayBadge,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                            color = contentColor
+                        )
+                    }
                 }
 
                 Column(
@@ -4155,7 +4367,7 @@ private fun CategoryDropdownButton(
             onDismissRequest = onDismissMenu,
             modifier = Modifier
                 .background(MaterialTheme.colorScheme.surface)
-                .widthIn(min = 185.dp)
+                .widthIn(min = 195.dp)
         ) {
             category.tools.forEach { tool ->
                 val isSelected = currentTool == tool
@@ -4180,12 +4392,20 @@ private fun CategoryDropdownButton(
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = tool.badge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 12.sp,
-                                    color = itemTint
-                                )
+                                if (category == MenuCategory.ARROWS) {
+                                    ArrowToolPreviewIcon(
+                                        tool = tool,
+                                        color = itemTint,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = tool.badge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp,
+                                        color = itemTint
+                                    )
+                                }
                             }
                             Text(
                                 text = tool.label,
@@ -4214,6 +4434,126 @@ private fun CategoryDropdownButton(
                         .testTag("tool_${tool.name.lowercase()}")
                 )
             }
+        }
+    }
+}
+
+/**
+ * Crisp custom vector preview glyphs for all arrow tools inside circular menu badges.
+ */
+@Composable
+private fun ArrowToolPreviewIcon(
+    tool: Tool,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = (w * 0.115f).coerceAtLeast(1.4f)
+        val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        when (tool) {
+            Tool.ARROW_STRAIGHT -> {
+                val y = h * 0.5f
+                drawLine(color, Offset(w * 0.12f, y), Offset(w * 0.88f, y), strokeWidth = strokeW, cap = StrokeCap.Round)
+                val head = Path().apply {
+                    moveTo(w * 0.62f, h * 0.25f)
+                    lineTo(w * 0.88f, y)
+                    lineTo(w * 0.62f, h * 0.75f)
+                }
+                drawPath(head, color, style = stroke)
+            }
+
+            Tool.ARROW_EQUILIBRIUM -> {
+                val yTop = h * 0.37f
+                val yBot = h * 0.63f
+                val topHarpoon = Path().apply {
+                    moveTo(w * 0.12f, yTop)
+                    lineTo(w * 0.88f, yTop)
+                    lineTo(w * 0.64f, h * 0.16f)
+                }
+                drawPath(topHarpoon, color, style = stroke)
+                val botHarpoon = Path().apply {
+                    moveTo(w * 0.88f, yBot)
+                    lineTo(w * 0.12f, yBot)
+                    lineTo(w * 0.36f, h * 0.84f)
+                }
+                drawPath(botHarpoon, color, style = stroke)
+            }
+
+            Tool.ARROW_RESONANCE -> {
+                val y = h * 0.5f
+                drawLine(color, Offset(w * 0.14f, y), Offset(w * 0.86f, y), strokeWidth = strokeW, cap = StrokeCap.Round)
+                val rightHead = Path().apply {
+                    moveTo(w * 0.65f, h * 0.27f)
+                    lineTo(w * 0.88f, y)
+                    lineTo(w * 0.65f, h * 0.73f)
+                }
+                drawPath(rightHead, color, style = stroke)
+                val leftHead = Path().apply {
+                    moveTo(w * 0.35f, h * 0.27f)
+                    lineTo(w * 0.12f, y)
+                    lineTo(w * 0.35f, h * 0.73f)
+                }
+                drawPath(leftHead, color, style = stroke)
+            }
+
+            Tool.ARROW_CURVED -> {
+                val curve = Path().apply {
+                    moveTo(w * 0.16f, h * 0.70f)
+                    quadraticBezierTo(w * 0.48f, h * 0.10f, w * 0.82f, h * 0.64f)
+                }
+                drawPath(curve, color, style = stroke)
+                val head = Path().apply {
+                    moveTo(w * 0.58f, h * 0.58f)
+                    lineTo(w * 0.83f, h * 0.66f)
+                    lineTo(w * 0.84f, h * 0.40f)
+                }
+                drawPath(head, color, style = stroke)
+            }
+
+            Tool.ARROW_RADICAL -> {
+                // Curved single-electron fishhook arrow: single outer half-barb only
+                val fishhook = Path().apply {
+                    moveTo(w * 0.16f, h * 0.72f)
+                    quadraticBezierTo(w * 0.46f, h * 0.10f, w * 0.80f, h * 0.68f)
+                    lineTo(w * 0.88f, h * 0.38f)
+                }
+                drawPath(fishhook, color, style = stroke)
+            }
+
+            Tool.ARROW_SMART_MECHANISM -> {
+                val sCurve = Path().apply {
+                    moveTo(w * 0.15f, h * 0.76f)
+                    cubicTo(w * 0.18f, h * 0.16f, w * 0.72f, h * 0.22f, w * 0.84f, h * 0.58f)
+                }
+                drawPath(sCurve, color, style = stroke)
+                val head = Path().apply {
+                    moveTo(w * 0.62f, h * 0.56f)
+                    lineTo(w * 0.85f, h * 0.60f)
+                    lineTo(w * 0.82f, h * 0.36f)
+                }
+                drawPath(head, color, style = stroke)
+            }
+
+            Tool.ARROW_MANUAL_4PT -> {
+                val spline = Path().apply {
+                    moveTo(w * 0.14f, h * 0.74f)
+                    cubicTo(w * 0.30f, h * 0.18f, w * 0.62f, h * 0.84f, w * 0.84f, h * 0.34f)
+                }
+                drawPath(spline, color, style = stroke)
+                val head = Path().apply {
+                    moveTo(w * 0.64f, h * 0.34f)
+                    lineTo(w * 0.85f, h * 0.33f)
+                    lineTo(w * 0.82f, h * 0.54f)
+                }
+                drawPath(head, color, style = stroke)
+                drawCircle(color, radius = strokeW * 0.85f, center = Offset(w * 0.14f, h * 0.74f))
+                drawCircle(color, radius = strokeW * 0.85f, center = Offset(w * 0.48f, h * 0.52f))
+            }
+
+            else -> Unit
         }
     }
 }
@@ -4273,7 +4613,10 @@ private fun handleCanvasTap(
 
         Tool.SELECT_MOVE,
         Tool.ARROW_STRAIGHT,
+        Tool.ARROW_EQUILIBRIUM,
+        Tool.ARROW_RESONANCE,
         Tool.ARROW_CURVED,
+        Tool.ARROW_RADICAL,
         Tool.ARROW_SMART_MECHANISM,
         Tool.ARROW_MANUAL_4PT,
         Tool.POLYMER_BRACKET,
@@ -5499,6 +5842,71 @@ private fun isPointNearBracket(p: Offset, bracket: Bracket, threshold: Float): B
     return segments.any { (a, b) -> distancePointToSegment(p, a, b) <= threshold }
 }
 
+private fun toolToArrowType(tool: Tool): ArrowType = when (tool) {
+    Tool.ARROW_EQUILIBRIUM -> ArrowType.EQUILIBRIUM
+    Tool.ARROW_RESONANCE -> ArrowType.RESONANCE
+    Tool.ARROW_CURVED -> ArrowType.CURVED_MECHANISM
+    Tool.ARROW_RADICAL -> ArrowType.RADICAL_FISHHOOK
+    Tool.ARROW_SMART_MECHANISM -> ArrowType.SMART_MECHANISM
+    Tool.ARROW_MANUAL_4PT -> ArrowType.ARROW_MANUAL_4PT
+    else -> ArrowType.STRAIGHT_REACTION
+}
+
+private fun computeArrowBoundingRect(
+    arrow: Arrow,
+    atoms: List<Atom>,
+    bonds: List<Bond>,
+    padding: Float
+): Rect {
+    val pts = mutableListOf(arrow.p0, arrow.p3)
+    val delta = arrow.end - arrow.start
+    val dist = delta.getDistance()
+    when (arrow.type) {
+        ArrowType.STRAIGHT_REACTION,
+        ArrowType.RESONANCE -> Unit
+
+        ArrowType.EQUILIBRIUM -> {
+            if (dist > 1f) {
+                val u = delta / dist
+                val upNormal = Offset(u.y, -u.x)
+                pts.add(arrow.start + upNormal * 12f)
+                pts.add(arrow.start - upNormal * 12f)
+                pts.add(arrow.end + upNormal * 12f)
+                pts.add(arrow.end - upNormal * 12f)
+            }
+        }
+
+        ArrowType.CURVED_MECHANISM,
+        ArrowType.RADICAL_FISHHOOK -> {
+            if (dist > 1f) {
+                val u = delta / dist
+                val normal = Offset(u.y, -u.x)
+                val cp = (arrow.start + arrow.end) * 0.5f + normal * (dist * 0.35f)
+                // Quadratic Bezier apex at t = 0.5 is 0.25*start + 0.5*cp + 0.25*end
+                val apex = (arrow.start + arrow.end) * 0.25f + cp * 0.5f
+                pts.add(apex)
+                pts.add(cp)
+            }
+        }
+
+        ArrowType.SMART_MECHANISM -> {
+            val (c1, c2) = findSmartControlPoints(arrow.start, arrow.end, atoms, bonds)
+            pts.add(c1)
+            pts.add(c2)
+        }
+
+        ArrowType.ARROW_MANUAL_4PT -> {
+            pts.add(arrow.p1)
+            pts.add(arrow.p2)
+        }
+    }
+    val minX = pts.minOf { it.x } - padding
+    val minY = pts.minOf { it.y } - padding
+    val maxX = pts.maxOf { it.x } + padding
+    val maxY = pts.maxOf { it.y } + padding
+    return Rect(minX, minY, maxX, maxY)
+}
+
 private fun isPointNearArrow(
     p: Offset,
     arrow: Arrow,
@@ -5506,83 +5914,110 @@ private fun isPointNearArrow(
     bonds: List<Bond>,
     threshold: Float
 ): Boolean {
-    if (arrow.type == ArrowType.STRAIGHT_REACTION) {
-        return distancePointToSegment(p, arrow.start, arrow.end) <= threshold
-    }
     val delta = arrow.end - arrow.start
     val dist = delta.getDistance()
     if (dist < 1e-3f) return (p - arrow.start).getDistance() <= threshold
 
-    val samples = 20
-    var prev = arrow.start
+    return when (arrow.type) {
+        ArrowType.STRAIGHT_REACTION,
+        ArrowType.RESONANCE -> {
+            distancePointToSegment(p, arrow.start, arrow.end) <= threshold
+        }
 
-    if (arrow.type == ArrowType.ARROW_MANUAL_4PT) {
-        val p0 = arrow.p0
-        val p1 = arrow.p1
-        val p2 = arrow.p2
-        val p3 = arrow.p3
-        val tension = 0.25f
-        val t0 = Offset((p1.x - p0.x) * tension, (p1.y - p0.y) * tension)
-        val t1 = Offset((p2.x - p0.x) * tension, (p2.y - p0.y) * tension)
-        val t2 = Offset((p3.x - p1.x) * tension, (p3.y - p1.y) * tension)
-        val t3 = Offset((p3.x - p2.x) * tension, (p3.y - p2.y) * tension)
+        ArrowType.EQUILIBRIUM -> {
+            val u = delta / dist
+            val upNormal = Offset(u.y, -u.x)
+            val halfGap = 5.5f
+            val nearTop = distancePointToSegment(
+                p,
+                arrow.start + upNormal * halfGap,
+                arrow.end + upNormal * halfGap
+            ) <= threshold
+            val nearBot = distancePointToSegment(
+                p,
+                arrow.start - upNormal * halfGap,
+                arrow.end - upNormal * halfGap
+            ) <= threshold
+            nearTop || nearBot
+        }
 
-        val segments = listOf(
-            arrayOf(p0, p0 + t0, p1 - t1, p1),
-            arrayOf(p1, p1 + t1, p2 - t2, p2),
-            arrayOf(p2, p2 + t2, p3 - t3, p3)
-        )
-        for (seg in segments) {
-            var segPrev = seg[0]
-            for (i in 1..8) {
-                val t = i.toFloat() / 8f
+        ArrowType.ARROW_MANUAL_4PT -> {
+            val p0 = arrow.p0
+            val p1 = arrow.p1
+            val p2 = arrow.p2
+            val p3 = arrow.p3
+            val tension = 0.25f
+            val t0 = Offset((p1.x - p0.x) * tension, (p1.y - p0.y) * tension)
+            val t1 = Offset((p2.x - p0.x) * tension, (p2.y - p0.y) * tension)
+            val t2 = Offset((p3.x - p1.x) * tension, (p3.y - p1.y) * tension)
+            val t3 = Offset((p3.x - p2.x) * tension, (p3.y - p2.y) * tension)
+
+            val segments = listOf(
+                arrayOf(p0, p0 + t0, p1 - t1, p1),
+                arrayOf(p1, p1 + t1, p2 - t2, p2),
+                arrayOf(p2, p2 + t2, p3 - t3, p3)
+            )
+            for (seg in segments) {
+                var segPrev = seg[0]
+                for (i in 1..8) {
+                    val t = i.toFloat() / 8f
+                    val omt = 1f - t
+                    val omt2 = omt * omt
+                    val omt3 = omt2 * omt
+                    val t2w = t * t
+                    val t3w = t2w * t
+                    val curr = Offset(
+                        x = omt3 * seg[0].x + 3f * omt2 * t * seg[1].x + 3f * omt * t2w * seg[2].x + t3w * seg[3].x,
+                        y = omt3 * seg[0].y + 3f * omt2 * t * seg[1].y + 3f * omt * t2w * seg[2].y + t3w * seg[3].y
+                    )
+                    if (distancePointToSegment(p, segPrev, curr) <= threshold) return true
+                    segPrev = curr
+                }
+            }
+            false
+        }
+
+        ArrowType.SMART_MECHANISM -> {
+            val samples = 20
+            var prev = arrow.start
+            val (c1, c2) = findSmartControlPoints(arrow.start, arrow.end, atoms, bonds)
+            for (i in 1..samples) {
+                val t = i.toFloat() / samples.toFloat()
                 val omt = 1f - t
                 val omt2 = omt * omt
                 val omt3 = omt2 * omt
-                val t2w = t * t
-                val t3w = t2w * t
+                val t2 = t * t
+                val t3 = t2 * t
                 val curr = Offset(
-                    x = omt3 * seg[0].x + 3f * omt2 * t * seg[1].x + 3f * omt * t2w * seg[2].x + t3w * seg[3].x,
-                    y = omt3 * seg[0].y + 3f * omt2 * t * seg[1].y + 3f * omt * t2w * seg[2].y + t3w * seg[3].y
+                    x = omt3 * arrow.p0.x + 3f * omt2 * t * c1.x + 3f * omt * t2 * c2.x + t3 * arrow.p3.x,
+                    y = omt3 * arrow.p0.y + 3f * omt2 * t * c1.y + 3f * omt * t2 * c2.y + t3 * arrow.p3.y
                 )
-                if (distancePointToSegment(p, segPrev, curr) <= threshold) return true
-                segPrev = curr
+                if (distancePointToSegment(p, prev, curr) <= threshold) return true
+                prev = curr
             }
+            false
         }
-        return false
-    } else if (arrow.type == ArrowType.SMART_MECHANISM) {
-        val (c1, c2) = findSmartControlPoints(arrow.start, arrow.end, atoms, bonds)
-        for (i in 1..samples) {
-            val t = i.toFloat() / samples.toFloat()
-            val omt = 1f - t
-            val omt2 = omt * omt
-            val omt3 = omt2 * omt
-            val t2 = t * t
-            val t3 = t2 * t
-            val curr = Offset(
-                x = omt3 * arrow.p0.x + 3f * omt2 * t * c1.x + 3f * omt * t2 * c2.x + t3 * arrow.p3.x,
-                y = omt3 * arrow.p0.y + 3f * omt2 * t * c1.y + 3f * omt * t2 * c2.y + t3 * arrow.p3.y
-            )
-            if (distancePointToSegment(p, prev, curr) <= threshold) return true
-            prev = curr
+
+        ArrowType.CURVED_MECHANISM,
+        ArrowType.RADICAL_FISHHOOK -> {
+            val samples = 20
+            var prev = arrow.start
+            val mid = (arrow.start + arrow.end) * 0.5f
+            val u = delta / dist
+            val normal = Offset(u.y, -u.x)
+            val c = mid + normal * (dist * 0.35f)
+            for (i in 1..samples) {
+                val t = i.toFloat() / samples.toFloat()
+                val omt = 1f - t
+                val curr = Offset(
+                    x = omt * omt * arrow.start.x + 2f * omt * t * c.x + t * t * arrow.end.x,
+                    y = omt * omt * arrow.start.y + 2f * omt * t * c.y + t * t * arrow.end.y
+                )
+                if (distancePointToSegment(p, prev, curr) <= threshold) return true
+                prev = curr
+            }
+            false
         }
-        return false
-    } else {
-        val mid = (arrow.start + arrow.end) * 0.5f
-        val u = delta / dist
-        val normal = Offset(u.y, -u.x)
-        val c = mid + normal * (dist * 0.35f)
-        for (i in 1..samples) {
-            val t = i.toFloat() / samples.toFloat()
-            val omt = 1f - t
-            val curr = Offset(
-                x = omt * omt * arrow.start.x + 2f * omt * t * c.x + t * t * arrow.end.x,
-                y = omt * omt * arrow.start.y + 2f * omt * t * c.y + t * t * arrow.end.y
-            )
-            if (distancePointToSegment(p, prev, curr) <= threshold) return true
-            prev = curr
-        }
-        return false
     }
 }
 
@@ -5955,380 +6390,15 @@ fun generateSmiles(graph: MolecularGraph, selectedIds: Set<Int>): String {
 }
 
 /**
- * Parses a [smiles] string character by character and generates a 2D [MolecularGraph]
- * centered at [startOffset] using a Zig-Zag Turtle Layout algorithm:
- * - Main chain atoms step forward at alternating +/- 30 degree angles (`BOND_LENGTH`).
- * - Branch openings `(` push the current turtle state onto a stack and place branch atoms
- *   vertically (up/down) to avoid colliding with the main chain; `)` pops the state.
- * - Ring closure digits (`1`..`9` or `%NN`) connect back-edges between matching ring atoms.
- * - Ensures no two atoms perfectly overlap and recenters the final graph around [startOffset].
+ * Parses a [smiles] string and generates a textbook 2D [MolecularGraph] centered at [startOffset]
+ * using [Smiles2DLayoutEngine] (SSSR ring detection, regular polygon/fused/spiro ring placement,
+ * backtracking aromatic Kekulization, and 120° zigzag substituent layout).
  */
 fun parseSmilesToGraph(smiles: String, startOffset: Offset): MolecularGraph {
-    val cleaned = smiles.trim()
-    if (cleaned.isEmpty()) return MoleculeGraphState()
-
-    val atoms = mutableListOf<Atom>()
-    val bonds = mutableListOf<Bond>()
-    val aromaticAtomIds = mutableSetOf<Int>()
-
-    var nextAtomId = 1
-    var nextBondId = 1
-
-    data class TurtleState(
-        val atomId: Int,
-        val position: Offset,
-        val zigZagStep: Int,
-        val branchCountFromHere: Int
-    )
-
-    var currentAtomId: Int? = null
-    var currentPos = startOffset
-    var zigZagStep = 0
-    var justEnteredBranch = false
-    val branchCountByAtomId = mutableMapOf<Int, Int>()
-    val branchStack = ArrayDeque<TurtleState>()
-
-    var pendingBondType: BondType? = null
-    val ringOpenings = mutableMapOf<Int, Pair<Int, BondType?>>()
-
-    fun findNonOverlappingPosition(
-        origin: Offset,
-        preferredAngleRad: Double,
-        existingAtoms: List<Atom>
-    ): Offset {
-        val candidateAngles = doubleArrayOf(
-            preferredAngleRad,
-            preferredAngleRad + Math.toRadians(60.0),
-            preferredAngleRad - Math.toRadians(60.0),
-            preferredAngleRad + Math.toRadians(90.0),
-            preferredAngleRad - Math.toRadians(90.0),
-            preferredAngleRad + Math.toRadians(120.0),
-            preferredAngleRad - Math.toRadians(120.0),
-            preferredAngleRad + Math.toRadians(30.0),
-            preferredAngleRad - Math.toRadians(30.0)
-        )
-        for (angle in candidateAngles) {
-            val candidate = origin + Offset(
-                x = (BOND_LENGTH * cos(angle)).toFloat(),
-                y = (BOND_LENGTH * sin(angle)).toFloat()
-            )
-            val overlaps = existingAtoms.any { (it.position - candidate).getDistance() < 26f }
-            if (!overlaps) return candidate
-        }
-        // Fallback: spiral outward slightly so no two atoms ever share identical coordinates
-        var nudge = 1
-        while (true) {
-            val angle = preferredAngleRad + Math.toRadians((nudge * 25).toDouble())
-            val dist = BOND_LENGTH + (nudge / 6) * 28f
-            val candidate = origin + Offset(
-                x = (dist * cos(angle)).toFloat(),
-                y = (dist * sin(angle)).toFloat()
-            )
-            if (existingAtoms.none { (it.position - candidate).getDistance() < 22f }) {
-                return candidate
-            }
-            nudge++
-        }
-    }
-
-    fun appendAtom(element: String, charge: Int = 0, isAromatic: Boolean = false) {
-        val newId = nextAtomId++
-        val newPos = if (currentAtomId == null) {
-            if (atoms.none { (it.position - currentPos).getDistance() < 26f }) {
-                currentPos
-            } else {
-                findNonOverlappingPosition(currentPos, 0.0, atoms)
-            }
-        } else {
-            val parentId = currentAtomId!!
-            val preferredAngleDeg = if (justEnteredBranch) {
-                val bIdx = branchCountByAtomId.getOrDefault(parentId, 0)
-                branchCountByAtomId[parentId] = bIdx + 1
-                // Place branches straight up (-90°) or straight down (+90°) based on parent's zig-zag peak/valley
-                when {
-                    bIdx == 0 && zigZagStep % 2 == 1 -> -90.0
-                    bIdx == 0 -> 90.0
-                    bIdx % 2 == 1 -> if (zigZagStep % 2 == 1) 90.0 else -90.0
-                    else -> if (bIdx % 4 == 2) -60.0 else 60.0
-                }
-            } else {
-                // Main chain zig-zag: alternate -30 degrees (up-right) and +30 degrees (down-right)
-                if (zigZagStep % 2 == 0) -30.0 else 30.0
-            }
-            findNonOverlappingPosition(
-                origin = currentPos,
-                preferredAngleRad = Math.toRadians(preferredAngleDeg),
-                existingAtoms = atoms
-            )
-        }
-
-        val newAtom = Atom(
-            id = newId,
-            element = element,
-            position = newPos,
-            charge = charge,
-            showExplicitCarbon = false
-        )
-        atoms.add(newAtom)
-        if (isAromatic) {
-            aromaticAtomIds.add(newId)
-        }
-
-        if (currentAtomId != null) {
-            val bType = pendingBondType ?: BondType.SINGLE
-            bonds.add(
-                Bond(
-                    id = nextBondId++,
-                    atom1Id = currentAtomId!!,
-                    atom2Id = newId,
-                    type = bType
-                )
-            )
-            if (!justEnteredBranch) {
-                zigZagStep++
-            }
-        }
-
-        currentAtomId = newId
-        currentPos = newPos
-        justEnteredBranch = false
-        pendingBondType = null
-    }
-
-    var i = 0
-    val len = cleaned.length
-    while (i < len) {
-        val ch = cleaned[i]
-        when {
-            ch.isWhitespace() -> {
-                i++
-            }
-            ch == '(' -> {
-                val curId = currentAtomId
-                if (curId != null) {
-                    branchStack.addLast(
-                        TurtleState(
-                            atomId = curId,
-                            position = currentPos,
-                            zigZagStep = zigZagStep,
-                            branchCountFromHere = branchCountByAtomId.getOrDefault(curId, 0)
-                        )
-                    )
-                    justEnteredBranch = true
-                }
-                i++
-            }
-            ch == ')' -> {
-                if (branchStack.isNotEmpty()) {
-                    val restored = branchStack.removeLast()
-                    currentAtomId = restored.atomId
-                    currentPos = restored.position
-                    zigZagStep = restored.zigZagStep
-                    justEnteredBranch = false
-                    pendingBondType = null
-                }
-                i++
-            }
-            ch == '.' -> {
-                // Disconnected fragment separator
-                currentAtomId = null
-                currentPos = Offset(currentPos.x + BOND_LENGTH * 1.4f, startOffset.y)
-                zigZagStep = 0
-                justEnteredBranch = false
-                pendingBondType = null
-                i++
-            }
-            ch == '=' -> {
-                pendingBondType = BondType.DOUBLE
-                i++
-            }
-            ch == '#' -> {
-                pendingBondType = BondType.TRIPLE
-                i++
-            }
-            ch == '/' -> {
-                pendingBondType = BondType.WEDGE_UP
-                i++
-            }
-            ch == '\\' -> {
-                pendingBondType = BondType.WEDGE_DOWN
-                i++
-            }
-            ch == '-' -> {
-                pendingBondType = BondType.SINGLE
-                i++
-            }
-            ch == ':' -> {
-                pendingBondType = BondType.DELOCALIZED
-                i++
-            }
-            ch.isDigit() || ch == '%' -> {
-                val rNum: Int
-                if (ch == '%' && i + 2 < len && cleaned[i + 1].isDigit() && cleaned[i + 2].isDigit()) {
-                    rNum = cleaned.substring(i + 1, i + 3).toInt()
-                    i += 3
-                } else if (ch.isDigit()) {
-                    rNum = ch.digitToInt()
-                    i++
-                } else {
-                    i++
-                    continue
-                }
-
-                val curId = currentAtomId
-                if (curId != null) {
-                    val existingOpening = ringOpenings.remove(rNum)
-                    if (existingOpening == null) {
-                        ringOpenings[rNum] = curId to pendingBondType
-                    } else {
-                        val (openAtomId, openBondType) = existingOpening
-                        if (openAtomId != curId && bonds.none {
-                                (it.atom1Id == openAtomId && it.atom2Id == curId) ||
-                                    (it.atom1Id == curId && it.atom2Id == openAtomId)
-                            }
-                        ) {
-                            val resolvedType = pendingBondType ?: openBondType ?: BondType.SINGLE
-                            bonds.add(
-                                Bond(
-                                    id = nextBondId++,
-                                    atom1Id = openAtomId,
-                                    atom2Id = curId,
-                                    type = resolvedType
-                                )
-                            )
-                        }
-                    }
-                }
-                pendingBondType = null
-            }
-            ch == '[' -> {
-                val closeIdx = cleaned.indexOf(']', startIndex = i + 1)
-                if (closeIdx > i) {
-                    val content = cleaned.substring(i + 1, closeIdx)
-                    // Parse element symbol & formal charge inside brackets, e.g. [Na+], [O-], [NH4+], [Fe+2], [C@@H]
-                    var idx = 0
-                    // Skip optional isotope digits
-                    while (idx < content.length && content[idx].isDigit()) idx++
-                    var parsedElement = "C"
-                    var isArom = false
-                    if (idx < content.length) {
-                        val c0 = content[idx]
-                        if (c0.isUpperCase()) {
-                            if (idx + 1 < content.length && content[idx + 1].isLowerCase() && content[idx + 1] != 'h') {
-                                parsedElement = "${c0}${content[idx + 1]}"
-                                idx += 2
-                            } else {
-                                parsedElement = "$c0"
-                                idx += 1
-                            }
-                        } else if (c0.isLowerCase()) {
-                            parsedElement = c0.uppercaseChar().toString()
-                            isArom = true
-                            idx += 1
-                        }
-                    }
-                    // Parse formal charge (+, ++, +2, -, --, -2)
-                    var parsedCharge = 0
-                    val plusIdx = content.indexOf('+', startIndex = idx)
-                    val minusIdx = content.indexOf('-', startIndex = idx)
-                    if (plusIdx >= 0) {
-                        val after = content.substring(plusIdx + 1)
-                        parsedCharge = when {
-                            after.startsWith("+") -> after.count { it == '+' } + 1
-                            after.firstOrNull()?.isDigit() == true -> after.takeWhile { it.isDigit() }.toIntOrNull() ?: 1
-                            else -> 1
-                        }
-                    } else if (minusIdx >= 0) {
-                        val after = content.substring(minusIdx + 1)
-                        parsedCharge = -when {
-                            after.startsWith("-") -> after.count { it == '-' } + 1
-                            after.firstOrNull()?.isDigit() == true -> after.takeWhile { it.isDigit() }.toIntOrNull() ?: 1
-                            else -> 1
-                        }
-                    }
-                    appendAtom(element = parsedElement, charge = parsedCharge, isAromatic = isArom)
-                    i = closeIdx + 1
-                } else {
-                    i++
-                }
-            }
-            ch.isUpperCase() -> {
-                val twoChar = if (i + 1 < len) cleaned.substring(i, i + 2) else ""
-                val twoLetterElements = setOf(
-                    "Cl", "Br", "Na", "Fe", "Mg", "Ca", "Zn", "Cu", "Si", "Al", "Ag", "Au", "Li"
-                )
-                if (twoChar in twoLetterElements) {
-                    appendAtom(element = twoChar, charge = 0, isAromatic = false)
-                    i += 2
-                } else {
-                    appendAtom(element = ch.toString(), charge = 0, isAromatic = false)
-                    i += 1
-                }
-            }
-            ch.isLowerCase() -> {
-                // Lowercase aromatic SMILES notation (c, n, o, s, p, b)
-                if (ch in charArrayOf('c', 'n', 'o', 's', 'p', 'b')) {
-                    appendAtom(
-                        element = ch.uppercaseChar().toString(),
-                        charge = 0,
-                        isAromatic = true
-                    )
-                }
-                i++
-            }
-            else -> {
-                i++
-            }
-        }
-    }
-
-    // Simple Kekulization pass for aromatic lowercase SMILES (e.g. c1ccccc1 -> alternating single/double bonds)
-    if (aromaticAtomIds.isNotEmpty()) {
-        val atomWithDoubleBond = mutableSetOf<Int>()
-        for (b in bonds) {
-            if (b.type == BondType.DOUBLE || b.type == BondType.TRIPLE) {
-                atomWithDoubleBond.add(b.atom1Id)
-                atomWithDoubleBond.add(b.atom2Id)
-            }
-        }
-        val atomById = atoms.associateBy { it.id }
-        for (idx in bonds.indices) {
-            val b = bonds[idx]
-            if (b.type == BondType.SINGLE &&
-                b.atom1Id in aromaticAtomIds &&
-                b.atom2Id in aromaticAtomIds &&
-                b.atom1Id !in atomWithDoubleBond &&
-                b.atom2Id !in atomWithDoubleBond
-            ) {
-                val e1 = atomById[b.atom1Id]?.element
-                val e2 = atomById[b.atom2Id]?.element
-                if ((e1 == "C" || e1 == "N") && (e2 == "C" || e2 == "N")) {
-                    bonds[idx] = b.copy(type = BondType.DOUBLE)
-                    atomWithDoubleBond.add(b.atom1Id)
-                    atomWithDoubleBond.add(b.atom2Id)
-                }
-            }
-        }
-    }
-
-    // Center the generated 2D structure on startOffset
-    if (atoms.isNotEmpty()) {
-        val minX = atoms.minOf { it.position.x }
-        val maxX = atoms.maxOf { it.position.x }
-        val minY = atoms.minOf { it.position.y }
-        val maxY = atoms.maxOf { it.position.y }
-        val currentCenter = Offset((minX + maxX) / 2f, (minY + maxY) / 2f)
-        val shift = startOffset - currentCenter
-        for (idx in atoms.indices) {
-            atoms[idx] = atoms[idx].copy(position = atoms[idx].position + shift)
-        }
-    }
-
-    return MoleculeGraphState(
-        atoms = atoms,
-        bonds = bonds,
-        nextAtomId = nextAtomId,
-        nextBondId = nextBondId
+    return Smiles2DLayoutEngine.parseAndLayout(
+        smiles = smiles,
+        startOffset = startOffset,
+        bondLength = BOND_LENGTH
     )
 }
 
@@ -7009,7 +7079,46 @@ private fun NmrSpectrumBottomSheet(
 
     val spectrum = hybridResult.spectrum
     var selectedPeak by remember(spectrum) { mutableStateOf(spectrum.peaks.firstOrNull()) }
+
+    // Spectrum ppm viewport state (Full 12.0–0.0 ppm vs. Zoom to Peaks + pinch-to-zoom)
+    var isZoomedToPeaks by remember(spectrum) { mutableStateOf(false) }
+    var visibleMaxPpm by remember(spectrum) { mutableStateOf(12.0f) }
+    var visibleMinPpm by remember(spectrum) { mutableStateOf(0.0f) }
+
+    val peakRegionBounds = remember(spectrum) {
+        if (spectrum.peaks.isEmpty()) {
+            12.0f to 0.0f
+        } else {
+            val minP = spectrum.peaks.minOf { it.ppm }
+            val maxP = spectrum.peaks.maxOf { it.ppm }
+            val rawSpan = maxP - minP
+            val pad = max(0.55f, rawSpan * 0.25f)
+            var zMin = (minP - pad).coerceAtLeast(0.0f)
+            var zMax = (maxP + pad).coerceAtMost(12.0f)
+            if (zMax - zMin < 1.6f) {
+                val center = (zMin + zMax) * 0.5f
+                zMin = (center - 0.8f).coerceAtLeast(0.0f)
+                zMax = (zMin + 1.6f).coerceAtMost(12.0f)
+                zMin = (zMax - 1.6f).coerceAtLeast(0.0f)
+            }
+            zMax to zMin
+        }
+    }
+
+    fun applyFullRange() {
+        isZoomedToPeaks = false
+        visibleMaxPpm = 12.0f
+        visibleMinPpm = 0.0f
+    }
+
+    fun applyZoomToPeaks() {
+        isZoomedToPeaks = true
+        visibleMaxPpm = peakRegionBounds.first
+        visibleMinPpm = peakRegionBounds.second
+    }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val totalProtons = remember(spectrum) { spectrum.peaks.sumOf { it.integral } }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -7020,71 +7129,124 @@ private fun NmrSpectrumBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header Row
-            Row(
+            // ----------------------------------------------------------------
+            // 0. Clean Two-Row Header (No vertical badge wrapping)
+            // ----------------------------------------------------------------
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Row 1: Title + Circular Close Button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "¹H-NMR Spectrum Predictor",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF0F172A),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("nmr_sheet_close_btn")
                     ) {
-                        Text(
-                            text = "¹H-NMR Spectrum Predictor",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF0F172A)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = when {
-                                isFetchingOnline -> Color(0xFFE0F2FE)
-                                hybridResult.isOnlineResult -> Color(0xFFDCFCE7)
-                                else -> Color(0xFFFEF3C7)
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE2E8F0)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = when {
-                                    isFetchingOnline -> "SYNCING..."
-                                    hybridResult.isOnlineResult -> "ONLINE API"
-                                    else -> "OFFLINE MODE"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = when {
-                                    isFetchingOnline -> Color(0xFF0369A1)
-                                    hybridResult.isOnlineResult -> Color(0xFF15803D)
-                                    else -> Color(0xFFB45309)
-                                },
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close NMR Viewer",
+                                tint = Color(0xFF334155),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                    Text(
-                        text = if (formula.isNotEmpty()) {
-                            "${hybridResult.sourceLabel}  •  Formula: ${formatSubscriptFormula(formula)}  •  ${spectrum.peaks.sumOf { it.integral }}H total"
-                        } else {
-                            "${hybridResult.sourceLabel}  •  Tap any peak to highlight source protons"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF475569)
-                    )
                 }
 
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("nmr_sheet_close_btn")
+                // Row 2: Single-Line Horizontal Status Badge + Formula & Proton Summary
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close NMR Viewer",
-                        tint = Color(0xFF475569)
+                    val badgeBg = when {
+                        isFetchingOnline -> Color(0xFFE0F2FE)
+                        hybridResult.isOnlineResult -> Color(0xFFDCFCE7)
+                        else -> Color(0xFFFEF3C7)
+                    }
+                    val badgeBorder = when {
+                        isFetchingOnline -> Color(0xFFBAE6FD)
+                        hybridResult.isOnlineResult -> Color(0xFFBBF7D0)
+                        else -> Color(0xFFFDE68A)
+                    }
+                    val badgeFg = when {
+                        isFetchingOnline -> Color(0xFF0369A1)
+                        hybridResult.isOnlineResult -> Color(0xFF15803D)
+                        else -> Color(0xFFB45309)
+                    }
+                    val badgeText = when {
+                        isFetchingOnline -> "Syncing..."
+                        hybridResult.isOnlineResult -> "Online API"
+                        else -> "Offline Mode"
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = badgeBg,
+                        border = BorderStroke(1.dp, badgeBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeFg)
+                            )
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeFg,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (formula.isNotEmpty()) {
+                            "Formula: ${formatSubscriptFormula(formula)}  •  ${totalProtons}H total"
+                        } else {
+                            "${totalProtons}H total  •  Tap any peak to inspect"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF475569),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -7096,7 +7258,7 @@ private fun NmrSpectrumBottomSheet(
                     border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
+                        .height(210.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(24.dp)) {
                         Text(
@@ -7109,40 +7271,41 @@ private fun NmrSpectrumBottomSheet(
                 }
             } else {
                 // ------------------------------------------------------------
-                // 1. Structure Correlation Preview Card (Highlights sourceAtomIds)
+                // 1. Molecule Structure Correlation Preview Card
                 // ------------------------------------------------------------
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.White,
-                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(195.dp)
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         val highlightedAtomIds = selectedPeak?.sourceAtomIds?.toSet().orEmpty()
 
                         Canvas(
                             modifier = Modifier
-                                .fillMaxSize()
+                                .fillMaxWidth()
+                                .height(168.dp)
                                 .clipToBounds()
                                 .testTag("nmr_structure_preview_canvas")
                         ) {
                             if (graph.atoms.isNotEmpty()) {
-                                val minX = graph.atoms.minOf { it.position.x } - 70f
-                                val maxX = graph.atoms.maxOf { it.position.x } + 70f
-                                val minY = graph.atoms.minOf { it.position.y } - 70f
-                                val maxY = graph.atoms.maxOf { it.position.y } + 70f
-                                val molW = max(120f, maxX - minX)
-                                val molH = max(120f, maxY - minY)
+                                val rawMinX = graph.atoms.minOf { it.position.x }
+                                val rawMaxX = graph.atoms.maxOf { it.position.x }
+                                val rawMinY = graph.atoms.minOf { it.position.y }
+                                val rawMaxY = graph.atoms.maxOf { it.position.y }
+
+                                val margin = 58f
+                                val molW = max(110f, (rawMaxX - rawMinX) + margin * 2f)
+                                val molH = max(110f, (rawMaxY - rawMinY) + margin * 2f)
 
                                 val fitScale = min(
-                                    size.width / molW,
-                                    size.height / molH
-                                ).coerceIn(0.25f, 1.35f)
+                                    (size.width * 0.88f) / molW,
+                                    (size.height * 0.84f) / molH
+                                ).coerceIn(0.28f, 1.95f)
 
-                                val molCenterX = (minX + maxX) * 0.5f
-                                val molCenterY = (minY + maxY) * 0.5f
+                                val molCenterX = (rawMinX + rawMaxX) * 0.5f
+                                val molCenterY = (rawMinY + rawMaxY) * 0.5f
                                 val translateX = size.width * 0.5f - molCenterX * fitScale
                                 val translateY = size.height * 0.5f - molCenterY * fitScale
 
@@ -7154,46 +7317,55 @@ private fun NmrSpectrumBottomSheet(
                                     for (atom in graph.atoms) {
                                         if (atom.id in highlightedAtomIds) {
                                             drawCircle(
-                                                color = Color(0xFFF59E0B).copy(alpha = 0.28f),
-                                                radius = 44f,
+                                                color = Color(0xFFF59E0B).copy(alpha = 0.26f),
+                                                radius = 40f,
                                                 center = atom.position
                                             )
                                             drawCircle(
                                                 color = Color(0xFFD97706),
-                                                radius = 34f,
+                                                radius = 30f,
                                                 center = atom.position,
-                                                style = Stroke(width = 3.5f)
+                                                style = Stroke(width = 3.2f)
                                             )
                                         }
                                     }
 
-                                    // Render the 2D molecular structure
                                     drawMolecule(graph)
                                 }
                             }
                         }
 
-                        // Active Peak Correlation Banner inside Preview
+                        // Clean Footer Strip showing active highlighted proton group
                         selectedPeak?.let { activePeak ->
-                            Surface(
-                                color = Color(0xFF0F172A).copy(alpha = 0.9f),
-                                shape = RoundedCornerShape(10.dp),
+                            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+                            Row(
                                 modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp)
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFFFFBEB))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFD97706))
+                                )
                                 Text(
                                     text = String.format(
                                         Locale.US,
-                                        "Highlighted: δ %.2f ppm  •  %dH  •  %s",
+                                        "δ %.2f ppm  •  %dH  •  %s",
                                         activePeak.ppm,
                                         activePeak.integral,
                                         formatMultiplicityLabel(activePeak)
                                     ),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFBBF24),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    color = Color(0xFF92400E),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
@@ -7201,300 +7373,621 @@ private fun NmrSpectrumBottomSheet(
                 }
 
                 // ------------------------------------------------------------
-                // 2. Interactive 1D ¹H-NMR Spectrum Canvas (12.0 ppm -> 0.0 ppm)
+                // 2. Interactive 1D ¹H-NMR Spectrum Card with Zoom & De-Overlapped Labels
                 // ------------------------------------------------------------
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color(0xFF0F172A),
                     border = BorderStroke(1.dp, Color(0xFF1E293B)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(240.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    var chartWidthPx by remember { mutableStateOf(1000f) }
-                    val leftPad = 44f
-                    val rightPad = 44f
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Top Spectrum Toolbar: Active Range + Full / Zoom-to-Peaks Toggle
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%.1f – %.1f ppm",
+                                    visibleMaxPpm,
+                                    visibleMinPpm
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1,
+                                softWrap = false
+                            )
 
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clipToBounds()
-                            .testTag("nmr_spectrum_canvas")
-                            .pointerInput(spectrum) {
-                                detectTapGestures { tapOffset ->
-                                    val plotW = (chartWidthPx - leftPad - rightPad).coerceAtLeast(1f)
-                                    // Find the peak closest horizontally to the user's tap
-                                    val closest = spectrum.peaks.minByOrNull { peak ->
-                                        val px = leftPad + ((12.0f - peak.ppm.coerceIn(0f, 12f)) / 12.0f) * plotW
-                                        abs(tapOffset.x - px)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF1E293B)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val isFullActive = !isZoomedToPeaks && visibleMaxPpm >= 11.9f && visibleMinPpm <= 0.1f
+                                    Surface(
+                                        onClick = { applyFullRange() },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isFullActive) Color(0xFF334155) else Color.Transparent,
+                                        modifier = Modifier.testTag("nmr_zoom_full_btn")
+                                    ) {
+                                        Text(
+                                            text = "Full (12–0)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isFullActive) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isFullActive) Color.White else Color(0xFF94A3B8),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
                                     }
-                                    if (closest != null) {
-                                        val closestX = leftPad + ((12.0f - closest.ppm.coerceIn(0f, 12f)) / 12.0f) * plotW
-                                        if (abs(tapOffset.x - closestX) <= 85f) {
-                                            selectedPeak = closest
+                                    Surface(
+                                        onClick = { applyZoomToPeaks() },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isZoomedToPeaks) Color(0xFF0284C7) else Color.Transparent,
+                                        modifier = Modifier.testTag("nmr_zoom_peaks_btn")
+                                    ) {
+                                        Text(
+                                            text = "Zoom to Peaks",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isZoomedToPeaks) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isZoomedToPeaks) Color.White else Color(0xFF94A3B8),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        var chartWidthPx by remember { mutableStateOf(1000f) }
+                        val leftPad = 36f
+                        val rightPad = 36f
+
+                        val latestMaxPpm by rememberUpdatedState(visibleMaxPpm)
+                        val latestMinPpm by rememberUpdatedState(visibleMinPpm)
+
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(232.dp)
+                                .clipToBounds()
+                                .testTag("nmr_spectrum_canvas")
+                                .pointerInput(spectrum) {
+                                    awaitEachGesture {
+                                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                        val downPos = firstDown.position
+                                        val touchSlop = viewConfiguration.touchSlop
+                                        var wasMultiTouch = false
+                                        var movedBeyondSlop = false
+
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.size >= 2) {
+                                                wasMultiTouch = true
+                                                val zoom = event.calculateZoom()
+                                                val panX = event.calculatePan().x
+                                                val curMax = latestMaxPpm
+                                                val curMin = latestMinPpm
+                                                val curSpan = (curMax - curMin).coerceAtLeast(0.4f)
+                                                val plotW = (chartWidthPx - leftPad - rightPad).coerceAtLeast(1f)
+
+                                                // Apply pinch-to-zoom around center & horizontal pan
+                                                val newSpan = (curSpan / zoom).coerceIn(0.6f, 12.0f)
+                                                val center = (curMax + curMin) * 0.5f + (panX / plotW) * curSpan
+                                                var nextMin = (center - newSpan * 0.5f).coerceIn(0f, 12f - newSpan)
+                                                var nextMax = (nextMin + newSpan).coerceAtMost(12f)
+                                                nextMin = (nextMax - newSpan).coerceAtLeast(0f)
+
+                                                visibleMaxPpm = nextMax
+                                                visibleMinPpm = nextMin
+                                                isZoomedToPeaks = (nextMax - nextMin) < 11.8f
+
+                                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            } else if (pressed.size == 1 && !wasMultiTouch) {
+                                                if ((pressed.first().position - downPos).getDistance() > touchSlop) {
+                                                    movedBeyondSlop = true
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+
+                                        // Single-finger tap selects the nearest visible peak without blocking sheet scroll
+                                        if (!wasMultiTouch && !movedBeyondSlop) {
+                                            val curMax = latestMaxPpm
+                                            val curMin = latestMinPpm
+                                            val curSpan = (curMax - curMin).coerceAtLeast(0.4f)
+                                            val plotW = (chartWidthPx - leftPad - rightPad).coerceAtLeast(1f)
+                                            val closest = spectrum.peaks.minByOrNull { peak ->
+                                                val px = leftPad + ((curMax - peak.ppm) / curSpan) * plotW
+                                                abs(downPos.x - px)
+                                            }
+                                            if (closest != null) {
+                                                val closestX = leftPad + ((curMax - closest.ppm) / curSpan) * plotW
+                                                if (abs(downPos.x - closestX) <= 85f) {
+                                                    selectedPeak = closest
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
-                    ) {
-                        chartWidthPx = size.width
-                        val plotWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-                        val baselineY = size.height - 46f
-                        val maxPeakHeight = (baselineY - 54f).coerceAtLeast(40f)
+                        ) {
+                            chartWidthPx = size.width
+                            val plotWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                            val baselineY = size.height - 62f
+                            val topCalloutBottomY = 48f
+                            val maxPeakHeight = (baselineY - topCalloutBottomY - 26f).coerceAtLeast(48f)
 
-                        fun ppmToX(ppm: Float): Float {
-                            val clamped = ppm.coerceIn(0.0f, 12.0f)
-                            // Reversed NMR axis: 12.0 ppm on left, 0.0 ppm on right
-                            return leftPad + ((12.0f - clamped) / 12.0f) * plotWidth
-                        }
+                            val span = (visibleMaxPpm - visibleMinPpm).coerceAtLeast(0.4f)
+                            val pxPerPpm = plotWidth / span
 
-                        // 1. Subtle vertical ppm grid lines & axis ticks (12.0 ppm down to 0.0 ppm)
-                        val axisLabelPaint = Paint().apply {
-                            isAntiAlias = true
-                            color = android.graphics.Color.rgb(148, 163, 184)
-                            textSize = 24f
-                            textAlign = Paint.Align.CENTER
-                            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                        }
+                            fun ppmToX(ppm: Float): Float =
+                                leftPad + ((visibleMaxPpm - ppm) / span) * plotWidth
 
-                        for (halfStep in 0..24) {
-                            val ppmVal = halfStep * 0.5f
-                            val x = ppmToX(ppmVal)
-                            val isMajor = halfStep % 2 == 0
-                            if (isMajor) {
-                                drawLine(
-                                    color = Color(0xFF1E293B),
-                                    start = Offset(x, 18f),
-                                    end = Offset(x, baselineY),
-                                    strokeWidth = 1.5f
-                                )
-                                drawLine(
-                                    color = Color(0xFF64748B),
-                                    start = Offset(x, baselineY),
-                                    end = Offset(x, baselineY + 9f),
-                                    strokeWidth = 2f
-                                )
-                                drawContext.canvas.nativeCanvas.drawText(
-                                    "${ppmVal.roundToInt()}",
-                                    x,
-                                    baselineY + 30f,
-                                    axisLabelPaint
-                                )
-                            } else {
-                                drawLine(
-                                    color = Color(0xFF475569),
-                                    start = Offset(x, baselineY),
-                                    end = Offset(x, baselineY + 5f),
-                                    strokeWidth = 1.2f
-                                )
-                            }
-                        }
-
-                        // Axis title on bottom right
-                        val axisTitlePaint = Paint().apply {
-                            isAntiAlias = true
-                            color = android.graphics.Color.rgb(100, 116, 139)
-                            textSize = 20f
-                            textAlign = Paint.Align.RIGHT
-                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                        }
-                        drawContext.canvas.nativeCanvas.drawText(
-                            "δ (ppm)",
-                            size.width - 10f,
-                            size.height - 6f,
-                            axisTitlePaint
-                        )
-
-                        // 2. Draw Baseline
-                        drawLine(
-                            color = Color(0xFF475569),
-                            start = Offset(leftPad, baselineY),
-                            end = Offset(size.width - rightPad, baselineY),
-                            strokeWidth = 2.5f
-                        )
-
-                        // 3. Render Each NMR Peak with Pascal's Triangle Splitting & Broad Singlet Support
-                        val maxIntegral = spectrum.peaks.maxOf { it.integral }.coerceAtLeast(1)
-
-                        val ppmLabelPaint = Paint().apply {
-                            isAntiAlias = true
-                            textSize = 23f
-                            textAlign = Paint.Align.CENTER
-                            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                        }
-                        val integralLabelPaint = Paint().apply {
-                            isAntiAlias = true
-                            textSize = 21f
-                            textAlign = Paint.Align.CENTER
-                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                        }
-
-                        for (peak in spectrum.peaks) {
-                            val isSelected = peak == selectedPeak
-                            val centerX = ppmToX(peak.ppm)
-                            val integralRatio = peak.integral.toFloat() / maxIntegral.toFloat()
-                            val rawEnvelopeHeight = maxPeakHeight * (0.35f + 0.65f * integralRatio)
-                            // Exchangeable O-H / N-H broad singlets appear slightly shorter and noticeably wider
-                            val envelopeHeight = if (peak.isBroadExchangeable) {
-                                rawEnvelopeHeight * 0.78f
-                            } else {
-                                rawEnvelopeHeight
+                            // 1. Adaptive vertical ppm grid lines & non-overlapping numeric ticks
+                            val (majorStep, minorStep, useDecimal) = when {
+                                span > 6.5f -> Triple(1.0f, 0.5f, false)
+                                span > 2.8f -> Triple(0.5f, 0.25f, true)
+                                span > 1.3f -> Triple(0.2f, 0.1f, true)
+                                else -> Triple(0.1f, 0.05f, true)
                             }
 
-                            val ratios = getPascalSplittingRatios(peak.multiplicity)
-                            val maxRatio = ratios.maxOrNull() ?: 1f
-                            val subPeakSpacing = 7.5f
-                            val totalClusterWidth = (ratios.size - 1) * subPeakSpacing
-                            val startClusterX = centerX - totalClusterWidth * 0.5f
-
-                            val peakColor = when {
-                                isSelected -> Color(0xFFFBBF24)
-                                peak.isBroadExchangeable -> Color(0xFF34D399)
-                                else -> Color(0xFF38BDF8)
-                            }
-                            val glowColor = when {
-                                isSelected -> Color(0xFFF59E0B).copy(alpha = 0.22f)
-                                peak.isBroadExchangeable -> Color(0xFF10B981).copy(alpha = 0.16f)
-                                else -> Color(0xFF38BDF8).copy(alpha = 0.10f)
+                            val axisLabelPaint = Paint().apply {
+                                isAntiAlias = true
+                                color = android.graphics.Color.rgb(148, 163, 184)
+                                textSize = 22f
+                                textAlign = Paint.Align.CENTER
+                                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                             }
 
-                            // Highlight column halo for selected peak
-                            if (isSelected) {
-                                val haloHalfWidth = if (peak.isBroadExchangeable) 34f else max(22f, totalClusterWidth * 0.9f)
-                                drawRoundRect(
-                                    color = glowColor,
-                                    topLeft = Offset(centerX - haloHalfWidth, 14f),
-                                    size = Size(haloHalfWidth * 2f, baselineY - 14f),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f, 10f)
-                                )
-                            }
+                            val startStepIdx = ceil((visibleMinPpm / minorStep - 1e-4f).toDouble()).toInt()
+                            val endStepIdx = floor((visibleMaxPpm / minorStep + 1e-4f).toDouble()).toInt()
+                            val majorRatio = (majorStep / minorStep).roundToInt().coerceAtLeast(1)
+                            var lastMajorLabelX = Float.NEGATIVE_INFINITY
 
-                            // Smooth Lorentzian contour path (wider half-width for broad exchangeable O-H / N-H peaks)
-                            val contourPath = Path()
-                            val halfWidthFactor = if (peak.isBroadExchangeable) 9.5f else 2.6f
-                            val windowRadius = if (peak.isBroadExchangeable) {
-                                42f
-                            } else {
-                                max(24f, totalClusterWidth * 0.85f + 16f)
-                            }
-                            val steps = 56
-                            for (s in 0..steps) {
-                                val x = (centerX - windowRadius) + (2f * windowRadius * s / steps.toFloat())
-                                var yOffset = 0f
-                                for (idx in ratios.indices) {
-                                    val subX = startClusterX + idx * subPeakSpacing
-                                    val subH = (ratios[idx] / maxRatio) * envelopeHeight
-                                    val dx = (x - subX) / halfWidthFactor
-                                    yOffset += subH / (1f + dx * dx)
-                                }
-                                val clampedY = (baselineY - min(envelopeHeight * 1.05f, yOffset)).coerceAtLeast(18f)
-                                if (s == 0) {
-                                    contourPath.moveTo(x, baselineY)
-                                    contourPath.lineTo(x, clampedY)
-                                } else {
-                                    contourPath.lineTo(x, clampedY)
-                                }
-                            }
-                            contourPath.lineTo(centerX + windowRadius, baselineY)
-
-                            drawPath(
-                                path = contourPath,
-                                color = glowColor,
-                                style = Fill
-                            )
-                            drawPath(
-                                path = contourPath,
-                                color = peakColor,
-                                style = Stroke(
-                                    width = if (isSelected) 3.2f else 2.2f,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
-                                )
-                            )
-
-                            // Crisp vertical Pascal splitting lines for sharp C-H multiplets
-                            if (!peak.isBroadExchangeable) {
-                                for (idx in ratios.indices) {
-                                    val subX = startClusterX + idx * subPeakSpacing
-                                    val subHeight = (ratios[idx] / maxRatio) * envelopeHeight
+                            for (idx in endStepIdx downTo startStepIdx) {
+                                val ppmVal = idx * minorStep
+                                val x = ppmToX(ppmVal)
+                                if (x < leftPad - 2f || x > size.width - rightPad + 2f) continue
+                                val isMajor = (idx % majorRatio == 0)
+                                if (isMajor) {
                                     drawLine(
-                                        color = peakColor,
-                                        start = Offset(subX, baselineY),
-                                        end = Offset(subX, baselineY - subHeight),
-                                        strokeWidth = if (isSelected) 3.2f else 2.2f,
-                                        cap = StrokeCap.Round
+                                        color = Color(0xFF1E293B),
+                                        start = Offset(x, topCalloutBottomY),
+                                        end = Offset(x, baselineY),
+                                        strokeWidth = 1.4f
+                                    )
+                                    drawLine(
+                                        color = Color(0xFF64748B),
+                                        start = Offset(x, baselineY),
+                                        end = Offset(x, baselineY + 8f),
+                                        strokeWidth = 2f
+                                    )
+                                    if (abs(x - lastMajorLabelX) >= 34f) {
+                                        val labelStr = if (useDecimal) {
+                                            String.format(Locale.US, "%.1f", ppmVal)
+                                        } else {
+                                            "${ppmVal.roundToInt()}"
+                                        }
+                                        drawContext.canvas.nativeCanvas.drawText(
+                                            labelStr,
+                                            x,
+                                            baselineY + 29f,
+                                            axisLabelPaint
+                                        )
+                                        lastMajorLabelX = x
+                                    }
+                                } else {
+                                    drawLine(
+                                        color = Color(0xFF475569),
+                                        start = Offset(x, baselineY),
+                                        end = Offset(x, baselineY + 4.5f),
+                                        strokeWidth = 1.1f
                                     )
                                 }
                             }
 
-                            // Labels above the peak: ppm (e.g., "11.50") and integral + multiplicity (e.g., "1H (br s)")
-                            val topPeakY = baselineY - envelopeHeight
-                            ppmLabelPaint.color = if (isSelected) {
-                                android.graphics.Color.rgb(251, 191, 36)
-                            } else {
-                                android.graphics.Color.WHITE
+                            // Centered X-axis title cleanly BELOW all numeric tick labels
+                            val axisTitlePaint = Paint().apply {
+                                isAntiAlias = true
+                                color = android.graphics.Color.rgb(148, 163, 184)
+                                textSize = 21f
+                                textAlign = Paint.Align.CENTER
+                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                             }
-                            integralLabelPaint.color = when {
-                                isSelected -> android.graphics.Color.rgb(253, 230, 138)
-                                peak.isBroadExchangeable -> android.graphics.Color.rgb(52, 211, 153)
-                                else -> android.graphics.Color.rgb(56, 189, 248)
+                            drawContext.canvas.nativeCanvas.drawText(
+                                "δ (ppm)",
+                                size.width * 0.5f,
+                                size.height - 8f,
+                                axisTitlePaint
+                            )
+
+                            // 2. Draw Baseline
+                            drawLine(
+                                color = Color(0xFF475569),
+                                start = Offset(leftPad, baselineY),
+                                end = Offset(size.width - rightPad, baselineY),
+                                strokeWidth = 2.4f
+                            )
+
+                            // 3. Render NMR Peaks (Pascal Splitting & Broad Singlets)
+                            val maxIntegral = spectrum.peaks.maxOf { it.integral }.coerceAtLeast(1)
+                            val subPeakSpacing = (pxPerPpm * 0.045f).coerceIn(4.2f, 9.0f)
+
+                            data class PeakDrawMetrics(
+                                val peak: NmrPeak,
+                                val centerX: Float,
+                                val apexY: Float,
+                                val isSelected: Boolean
+                            )
+
+                            val visiblePeakMetrics = mutableListOf<PeakDrawMetrics>()
+
+                            // Draw unselected peaks first so selected peak renders cleanly on top
+                            val orderedForDraw = spectrum.peaks.sortedBy { if (it == selectedPeak) 1 else 0 }
+
+                            for (peak in orderedForDraw) {
+                                val isSelected = peak == selectedPeak
+                                val centerX = ppmToX(peak.ppm)
+                                if (centerX < leftPad - 36f || centerX > size.width - rightPad + 36f) continue
+
+                                val integralRatio = peak.integral.toFloat() / maxIntegral.toFloat()
+                                val rawEnvelopeHeight = maxPeakHeight * (0.36f + 0.64f * integralRatio)
+                                val envelopeHeight = if (peak.isBroadExchangeable) {
+                                    rawEnvelopeHeight * 0.78f
+                                } else {
+                                    rawEnvelopeHeight
+                                }
+
+                                val ratios = getPascalSplittingRatios(peak.multiplicity)
+                                val maxRatio = ratios.maxOrNull() ?: 1f
+                                val totalClusterWidth = (ratios.size - 1) * subPeakSpacing
+                                val startClusterX = centerX - totalClusterWidth * 0.5f
+
+                                val peakColor = when {
+                                    isSelected -> Color(0xFFFBBF24)
+                                    peak.isBroadExchangeable -> Color(0xFF34D399)
+                                    else -> Color(0xFF38BDF8)
+                                }
+                                val glowColor = when {
+                                    isSelected -> Color(0xFFF59E0B).copy(alpha = 0.22f)
+                                    peak.isBroadExchangeable -> Color(0xFF10B981).copy(alpha = 0.16f)
+                                    else -> Color(0xFF38BDF8).copy(alpha = 0.10f)
+                                }
+
+                                if (isSelected) {
+                                    val haloHalfWidth = if (peak.isBroadExchangeable) {
+                                        32f
+                                    } else {
+                                        max(18f, totalClusterWidth * 0.85f)
+                                    }
+                                    drawRoundRect(
+                                        color = glowColor,
+                                        topLeft = Offset(centerX - haloHalfWidth, topCalloutBottomY),
+                                        size = Size(haloHalfWidth * 2f, baselineY - topCalloutBottomY),
+                                        cornerRadius = CornerRadius(10f, 10f)
+                                    )
+                                }
+
+                                val contourPath = Path()
+                                val halfWidthFactor = if (peak.isBroadExchangeable) 9.0f else 2.4f
+                                val windowRadius = if (peak.isBroadExchangeable) {
+                                    38f
+                                } else {
+                                    max(20f, totalClusterWidth * 0.85f + 14f)
+                                }
+                                val steps = 52
+                                var minContourY = baselineY
+                                for (s in 0..steps) {
+                                    val x = (centerX - windowRadius) + (2f * windowRadius * s / steps.toFloat())
+                                    var yOffset = 0f
+                                    for (idx in ratios.indices) {
+                                        val subX = startClusterX + idx * subPeakSpacing
+                                        val subH = (ratios[idx] / maxRatio) * envelopeHeight
+                                        val dx = (x - subX) / halfWidthFactor
+                                        yOffset += subH / (1f + dx * dx)
+                                    }
+                                    val clampedY = (baselineY - min(envelopeHeight * 1.04f, yOffset))
+                                        .coerceAtLeast(topCalloutBottomY + 6f)
+                                    if (clampedY < minContourY) minContourY = clampedY
+                                    if (s == 0) {
+                                        contourPath.moveTo(x, baselineY)
+                                        contourPath.lineTo(x, clampedY)
+                                    } else {
+                                        contourPath.lineTo(x, clampedY)
+                                    }
+                                }
+                                contourPath.lineTo(centerX + windowRadius, baselineY)
+
+                                drawPath(path = contourPath, color = glowColor, style = Fill)
+                                drawPath(
+                                    path = contourPath,
+                                    color = peakColor,
+                                    style = Stroke(
+                                        width = if (isSelected) 3.0f else 2.1f,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+
+                                if (!peak.isBroadExchangeable) {
+                                    for (idx in ratios.indices) {
+                                        val subX = startClusterX + idx * subPeakSpacing
+                                        val subHeight = (ratios[idx] / maxRatio) * envelopeHeight
+                                        drawLine(
+                                            color = peakColor,
+                                            start = Offset(subX, baselineY),
+                                            end = Offset(subX, baselineY - subHeight),
+                                            strokeWidth = if (isSelected) 3.0f else 2.0f,
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
+                                }
+
+                                // Subtle apex marker dot for every peak
+                                drawCircle(
+                                    color = peakColor,
+                                    radius = if (isSelected) 4.2f else 2.8f,
+                                    center = Offset(centerX, (minContourY - 5f).coerceAtLeast(topCalloutBottomY + 4f))
+                                )
+
+                                if (centerX in leftPad..(size.width - rightPad)) {
+                                    visiblePeakMetrics.add(
+                                        PeakDrawMetrics(
+                                            peak = peak,
+                                            centerX = centerX,
+                                            apexY = minContourY,
+                                            isSelected = isSelected
+                                        )
+                                    )
+                                }
                             }
 
-                            drawContext.canvas.nativeCanvas.drawText(
-                                String.format(Locale.US, "%.2f", peak.ppm),
-                                centerX,
-                                (topPeakY - 24f).coerceAtLeast(22f),
-                                ppmLabelPaint
-                            )
-                            drawContext.canvas.nativeCanvas.drawText(
-                                "${peak.integral}H (${formatMultiplicityShortCode(peak)})",
-                                centerX,
-                                (topPeakY - 6f).coerceAtLeast(40f),
-                                integralLabelPaint
-                            )
+                            // 4. Smart De-Overlapped Annotations
+                            // 4a. Non-overlapping ppm labels for unselected peaks (automatically hide colliding labels)
+                            val unselectedLabelPaint = Paint().apply {
+                                isAntiAlias = true
+                                color = android.graphics.Color.rgb(203, 213, 225)
+                                textSize = 19f
+                                textAlign = Paint.Align.CENTER
+                                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                            }
+                            val selectedMetric = visiblePeakMetrics.firstOrNull { it.isSelected }
+                            val placedLabelCenters = mutableListOf<Float>()
+                            selectedMetric?.let { placedLabelCenters.add(it.centerX) }
+
+                            val unselectedSorted = visiblePeakMetrics
+                                .filterNot { it.isSelected }
+                                .sortedByDescending { it.peak.integral }
+
+                            for (m in unselectedSorted) {
+                                val minLabelClearance = 58f
+                                val collides = placedLabelCenters.any { abs(it - m.centerX) < minLabelClearance }
+                                if (!collides) {
+                                    val labelY = (m.apexY - 13f).coerceAtLeast(topCalloutBottomY + 14f)
+                                    val clampedX = m.centerX.coerceIn(leftPad + 24f, size.width - rightPad - 24f)
+                                    drawContext.canvas.nativeCanvas.drawText(
+                                        String.format(Locale.US, "%.2f", m.peak.ppm),
+                                        clampedX,
+                                        labelY,
+                                        unselectedLabelPaint
+                                    )
+                                    placedLabelCenters.add(m.centerX)
+                                }
+                            }
+
+                            // 4b. Prominent Top Callout Pill for the Selected Peak + Vertical Leader Line
+                            selectedMetric?.let { sel ->
+                                val calloutText = String.format(
+                                    Locale.US,
+                                    "δ %.2f  •  %dH (%s)",
+                                    sel.peak.ppm,
+                                    sel.peak.integral,
+                                    formatMultiplicityShortCode(sel.peak)
+                                )
+                                val calloutPaint = Paint().apply {
+                                    isAntiAlias = true
+                                    color = android.graphics.Color.rgb(254, 243, 199)
+                                    textSize = 22f
+                                    textAlign = Paint.Align.CENTER
+                                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                                }
+                                val textW = calloutPaint.measureText(calloutText)
+                                val pillW = textW + 26f
+                                val pillH = 34f
+                                val pillTop = 8f
+                                val pillCenterX = sel.centerX.coerceIn(
+                                    leftPad + pillW * 0.5f,
+                                    size.width - rightPad - pillW * 0.5f
+                                )
+
+                                // Thin leader line from callout pill down to selected peak apex
+                                val leaderTopY = pillTop + pillH
+                                val leaderBotY = (sel.apexY - 8f).coerceAtLeast(leaderTopY + 4f)
+                                drawLine(
+                                    color = Color(0xFFFBBF24).copy(alpha = 0.7f),
+                                    start = Offset(sel.centerX, leaderTopY),
+                                    end = Offset(sel.centerX, leaderBotY),
+                                    strokeWidth = 1.6f,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
+                                )
+
+                                // Rounded amber callout pill
+                                drawRoundRect(
+                                    color = Color(0xFF78350F),
+                                    topLeft = Offset(pillCenterX - pillW * 0.5f, pillTop),
+                                    size = Size(pillW, pillH),
+                                    cornerRadius = CornerRadius(17f, 17f)
+                                )
+                                drawRoundRect(
+                                    color = Color(0xFFFBBF24),
+                                    topLeft = Offset(pillCenterX - pillW * 0.5f, pillTop),
+                                    size = Size(pillW, pillH),
+                                    cornerRadius = CornerRadius(17f, 17f),
+                                    style = Stroke(width = 1.8f)
+                                )
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    calloutText,
+                                    pillCenterX,
+                                    pillTop + pillH * 0.5f + 7.5f,
+                                    calloutPaint
+                                )
+                            }
                         }
                     }
                 }
 
                 // ------------------------------------------------------------
-                // 3. Interactive Peak Selector Chips (Tap to Correlate)
+                // 3. Clean "Detected Peaks" Section (Tappable Vertical Peak Cards)
                 // ------------------------------------------------------------
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Detected Peaks",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0F172A)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFFE2E8F0)
+                        ) {
+                            Text(
+                                text = "${spectrum.peaks.size} ${if (spectrum.peaks.size == 1) "signal" else "signals"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF475569),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
                     spectrum.peaks.forEachIndexed { idx, peak ->
                         val isSelected = peak == selectedPeak
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { selectedPeak = peak },
-                            label = {
-                                Text(
-                                    text = String.format(
-                                        Locale.US,
-                                        "δ %.2f ppm • %dH (%s)",
-                                        peak.ppm,
-                                        peak.integral,
-                                        formatMultiplicityShortCode(peak)
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
+                        val accentColor = when {
+                            isSelected -> Color(0xFFD97706)
+                            peak.isBroadExchangeable -> Color(0xFF059669)
+                            else -> Color(0xFF0284C7)
+                        }
+                        Surface(
+                            onClick = {
+                                selectedPeak = peak
+                                if (peak.ppm < visibleMinPpm + 0.05f || peak.ppm > visibleMaxPpm - 0.05f) {
+                                    val span = (visibleMaxPpm - visibleMinPpm).coerceIn(0.6f, 12.0f)
+                                    var nextMin = (peak.ppm - span * 0.5f).coerceIn(0f, 12f - span)
+                                    val nextMax = (nextMin + span).coerceAtMost(12f)
+                                    nextMin = (nextMax - span).coerceAtLeast(0f)
+                                    visibleMaxPpm = nextMax
+                                    visibleMinPpm = nextMin
+                                }
                             },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFFFEF3C7),
-                                selectedLabelColor = Color(0xFF92400E)
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) Color(0xFFFFFBEB) else Color.White,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) Color(0xFFF59E0B) else Color(0xFFE2E8F0)
                             ),
-                            modifier = Modifier.testTag("nmr_peak_chip_$idx")
-                        )
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .testTag("nmr_peak_chip_$idx")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                // Color dot + Chemical Shift
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(accentColor)
+                                )
+
+                                Text(
+                                    text = String.format(Locale.US, "δ %.2f ppm", peak.ppm),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isSelected) Color(0xFF92400E) else Color(0xFF0F172A),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+
+                                // Multiplicity description
+                                Text(
+                                    text = formatMultiplicityLabel(peak).substringBefore(" ("),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isSelected) Color(0xFFB45309) else Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                // Integration Badge (e.g., 3H)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSelected) Color(0xFFFEF3C7) else Color(0xFFF1F5F9)
+                                ) {
+                                    Text(
+                                        text = "${peak.integral}H",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) Color(0xFF92400E) else Color(0xFF334155),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+
+                                // Short Multiplicity Code Badge (e.g., s, d, t, q, m, sep, br s)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = accentColor.copy(alpha = if (isSelected) 0.18f else 0.12f)
+                                ) {
+                                    Text(
+                                        text = formatMultiplicityShortCode(peak),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = accentColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
+
 
 

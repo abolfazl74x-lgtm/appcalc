@@ -796,16 +796,66 @@ val categories = listOf(
                 icon = Icons.Default.Layers,
                 subtitle = "Thin-Layer Chromatography Rf, polarity ranking & reaction progress timeline"
             ),
-            CalculatorItem("31P / 19F NMR Analyzer", "heteroatom_nmr_analyzer"),
-            CalculatorItem("13C-NMR Analyzer", "carbon_nmr_analyzer"),
-            CalculatorItem("1H-NMR Peak Analyzer", "nmr_analyzer"),
-            CalculatorItem("Raman Peak Analyzer", "raman_analyzer"),
-            CalculatorItem("IR Frequency Lookup", "ir_lookup"),
-            CalculatorItem("Free Chemical Databases", "chemical_databases"),
-            CalculatorItem("Solvent & Miscibility Guide", "solvent_miscibility"),
-            CalculatorItem("EDS Peak Analyzer", "eds_analyzer"),
-            CalculatorItem("Material Analysis Recommender", "material_analysis"),
-            CalculatorItem("pKa Calculator", "pka", icon = Icons.Default.Science, subtitle = "Acid dissociation constants Ka and pKa")
+            CalculatorItem(
+                name = "31P / 19F NMR Analyzer",
+                route = "heteroatom_nmr_analyzer",
+                icon = HeteroatomNmrVectorIcon,
+                subtitle = "³¹P & ¹⁹F chemical shift lookup (ppm) for P & F groups"
+            ),
+            CalculatorItem(
+                name = "13C-NMR Analyzer",
+                route = "carbon_nmr_analyzer",
+                icon = CarbonNmrVectorIcon,
+                subtitle = "¹³C spectrum digitizer, DEPT peak assignment & shift library"
+            ),
+            CalculatorItem(
+                name = "1H-NMR Peak Analyzer",
+                route = "nmr_analyzer",
+                icon = ProtonNmrVectorIcon,
+                subtitle = "¹H spectrum digitizer, multiplicity tagging & shift library"
+            ),
+            CalculatorItem(
+                name = "Raman Peak Analyzer",
+                route = "raman_analyzer",
+                icon = RamanVectorIcon,
+                subtitle = "Raman spectrum digitizer & vibrational shift library (cm⁻¹)"
+            ),
+            CalculatorItem(
+                name = "IR Frequency Lookup",
+                route = "ir_lookup",
+                icon = IrSpectrumVectorIcon,
+                subtitle = "FT-IR spectrum digitizer & functional group wavenumber lookup"
+            ),
+            CalculatorItem(
+                name = "Free Chemical Databases",
+                route = "chemical_databases",
+                icon = ChemicalDatabasesVectorIcon,
+                subtitle = "Search PubChem, NIST, SDBS, MassBank, SpectraBase & COD"
+            ),
+            CalculatorItem(
+                name = "Solvent & Miscibility Guide",
+                route = "solvent_miscibility",
+                icon = SolventMiscibilityVectorIcon,
+                subtitle = "Solvent polarity, UV cutoff, boiling point & miscibility checker"
+            ),
+            CalculatorItem(
+                name = "EDS Peak Analyzer",
+                route = "eds_analyzer",
+                icon = EdsSpectrumVectorIcon,
+                subtitle = "Elemental X-ray energy lookup (keV) for Kα, Lα & Mα lines"
+            ),
+            CalculatorItem(
+                name = "Material Analysis Recommender",
+                route = "material_analysis",
+                icon = MaterialAnalysisVectorIcon,
+                subtitle = "Match SEM, XRD, XPS, TGA, DSC & BET methods to sample goals"
+            ),
+            CalculatorItem(
+                name = "pKa Calculator",
+                route = "pka",
+                icon = PkaVectorIcon,
+                subtitle = "Potentiometric, UV-Vis, conductometric & ΔG° pKa / Ka suite"
+            )
         )
     ),
     Category(
@@ -814,12 +864,42 @@ val categories = listOf(
         icon = Icons.Default.Warning,
         color = Color(0xFFFFEBEE),
         calculators = listOf(
-            CalculatorItem("NFPA 704 Diamond Guide", "nfpa_704"),
-            CalculatorItem("Chemical Incompatibility", "chemical_incompatibility"),
-            CalculatorItem("Emergency First-Aid", "emergency_first_aid"),
-            CalculatorItem("GHS Hazard Symbols", "ghs_symbols"),
-            CalculatorItem("Labware Cleaning Protocols", "labware_cleaning_guide"),
-            CalculatorItem("Offline SDS Library", "offline_sds")
+            CalculatorItem(
+                name = "NFPA 704 Diamond Guide",
+                route = "nfpa_704",
+                icon = NfpaDiamondVectorIcon,
+                subtitle = "Interactive health, flammability, instability & special hazard guide"
+            ),
+            CalculatorItem(
+                name = "Chemical Incompatibility",
+                route = "chemical_incompatibility",
+                icon = ChemicalIncompatibilityVectorIcon,
+                subtitle = "Search reactive chemical pairs, toxic gases & explosion risks"
+            ),
+            CalculatorItem(
+                name = "Emergency First-Aid",
+                route = "emergency_first_aid",
+                icon = EmergencyFirstAidVectorIcon,
+                subtitle = "Step-by-step chemical exposure protocols, warnings & antidotes"
+            ),
+            CalculatorItem(
+                name = "GHS Hazard Symbols",
+                route = "ghs_symbols",
+                icon = GhsHazardVectorIcon,
+                subtitle = "Interactive 9 GHS pictograms, hazard classes & safety protocols"
+            ),
+            CalculatorItem(
+                name = "Labware Cleaning Protocols",
+                route = "labware_cleaning_guide",
+                icon = LabwareCleaningVectorIcon,
+                subtitle = "Residue- & material-matched cleaning steps, PPE & warnings"
+            ),
+            CalculatorItem(
+                name = "Offline SDS Library",
+                route = "offline_sds",
+                icon = OfflineSdsVectorIcon,
+                subtitle = "Search, import & read Safety Data Sheet PDFs offline"
+            )
         )
     ),
     Category(

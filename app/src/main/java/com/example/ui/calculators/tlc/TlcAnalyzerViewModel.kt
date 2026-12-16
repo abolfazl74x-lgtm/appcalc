@@ -702,6 +702,15 @@ class TlcAnalyzerViewModel(
         }
     }
 
+    fun updateSpotRadius(spotId: String, newRadius: Float) {
+        val currentSpot = activePlateSpots.value.firstOrNull { it.id == spotId } ?: return
+        val clamped = newRadius.coerceIn(0.015f, 0.15f)
+        viewModelScope.launch {
+            val updated = currentSpot.copy(radius = clamped)
+            repository.createOrUpdateSpot(updated, _editorBitmap.value)
+        }
+    }
+
     fun deleteSpot(spotId: String) {
         val currentSpot = activePlateSpots.value.firstOrNull { it.id == spotId } ?: return
         viewModelScope.launch {

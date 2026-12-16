@@ -6,14 +6,23 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +40,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,12 +48,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.ZoomIn
@@ -72,11 +84,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -89,17 +103,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -249,7 +267,11 @@ fun TlcPlateAnalyzerScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { viewModel.rotateActivePlateBitmap90() },
+                        onClick = {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                            viewModel.rotateActivePlateBitmap90()
+                        },
                         modifier = Modifier.testTag("tlc_rotate_90_button")
                     ) {
                         Icon(
@@ -340,17 +362,16 @@ fun TlcPlateAnalyzerScreen(
                             true
                         ).show()
                     },
-                    onZoomChange = { newZoom ->
-                        zoomScale = newZoom.coerceIn(1f, 3f)
-                        if (zoomScale <= 1.01f) {
-                            panOffset = Offset.Zero
-                        }
+                    onTransformChange = { newZoom, newPan ->
+                        val clampedZoom = newZoom.coerceIn(1f, 4f)
+                        zoomScale = clampedZoom
+                        panOffset = if (clampedZoom <= 1.01f) Offset.Zero else newPan
                     },
-                    onPanChange = { newPan ->
-                        panOffset = newPan
-                    },
-                    onRotate90 = { viewModel.rotateActivePlateBitmap90() },
                     onReplacePhoto = { replaceGalleryLauncher.launch("image/*") },
+                    onGuidesPreview = { newBaseY, newFrontY ->
+                        liveBaselineY = newBaseY
+                        liveSolventFrontY = newFrontY
+                    },
                     onGuidesChanged = { newBaseY, newFrontY ->
                         liveBaselineY = newBaseY
                         liveSolventFrontY = newFrontY
@@ -361,7 +382,6 @@ fun TlcPlateAnalyzerScreen(
                         )
                     },
                     onTapAddSpot = { normX, normY ->
-                        pendingAutoOpenNewestSpot = true
                         val defaultRole = if (spots.none { it.role == TlcSpotRole.STARTING_MATERIAL }) {
                             TlcSpotRole.STARTING_MATERIAL
                         } else {
@@ -374,9 +394,18 @@ fun TlcPlateAnalyzerScreen(
                             lane = TlcLane.REACTION_MIX
                         )
                     },
-                    onSelectAndEditSpot = { spotId ->
+                    onSelectSpot = { spotId ->
+                        viewModel.selectSpot(spotId)
+                    },
+                    onOpenSpotEditor = { spotId ->
                         viewModel.selectSpot(spotId)
                         showSpotEditorSheet = true
+                    },
+                    onUpdateSpotRadius = { spotId, newRadius ->
+                        viewModel.updateSpotRadius(spotId, newRadius)
+                    },
+                    onDeleteSpot = { spotId ->
+                        viewModel.deleteSpot(spotId)
                     },
                     onMoveSpot = { spotId, newX, newY ->
                         viewModel.moveSpot(spotId, newX, newY)
@@ -446,8 +475,8 @@ fun TlcPlateAnalyzerScreen(
 
 /**
  * Section Card [1] — Plate Capture & Calibration (step badge `1` in soft mint/green).
- * Combines the interactive TLC image canvas with zoom/pan/rotate toolbar, draggable Solvent Front
- * & Baseline guides, and compact timestamp/note inputs.
+ * Combines the interactive TLC image canvas with pinch-to-zoom, zoom-aware spot/guide dragging,
+ * floating quick-action/resize pill toolbar, and compact timestamp/note inputs.
  */
 @Composable
 private fun PlateCaptureAndCalibrationCard(
@@ -463,20 +492,68 @@ private fun PlateCaptureAndCalibrationCard(
     onTimeLabelChange: (String) -> Unit,
     onNotesChange: (String) -> Unit,
     onOpenTimePicker: () -> Unit,
-    onZoomChange: (Float) -> Unit,
-    onPanChange: (Offset) -> Unit,
-    onRotate90: () -> Unit,
+    onTransformChange: (newZoom: Float, newPan: Offset) -> Unit,
     onReplacePhoto: () -> Unit,
+    onGuidesPreview: (baselineY: Float, solventFrontY: Float) -> Unit,
     onGuidesChanged: (baselineY: Float, solventFrontY: Float) -> Unit,
     onTapAddSpot: (normX: Float, normY: Float) -> Unit,
-    onSelectAndEditSpot: (spotId: String) -> Unit,
+    onSelectSpot: (spotId: String?) -> Unit,
+    onOpenSpotEditor: (spotId: String) -> Unit,
+    onUpdateSpotRadius: (spotId: String, newRadius: Float) -> Unit,
+    onDeleteSpot: (spotId: String) -> Unit,
     onMoveSpot: (spotId: String, newX: Float, newY: Float) -> Unit
 ) {
     val currentSpots by rememberUpdatedState(spots)
+    val currentSelectedSpotId by rememberUpdatedState(selectedSpotId)
     val currentBaselineY by rememberUpdatedState(baselineY)
     val currentSolventFrontY by rememberUpdatedState(solventFrontY)
     val currentZoom by rememberUpdatedState(zoomScale)
     val currentPan by rememberUpdatedState(panOffset)
+
+    // Viewport dimensions for exact screen <-> image coordinate math
+    var canvasViewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+    // 60fps local visual overrides during active drags & diameter resize
+    var activeDragSpotPos by remember { mutableStateOf<Pair<String, Offset>?>(null) }
+    var activeResizeRadius by remember { mutableStateOf<Pair<String, Float>?>(null) }
+
+    // Keep last non-null selected spot cached for smooth exit animation of the floating pill bar
+    val currentSelectedSpot = remember(spots, selectedSpotId) {
+        spots.firstOrNull { it.id == selectedSpotId }
+    }
+    var lastSelectedSpotForToolbar by remember { mutableStateOf<TlcSpot?>(null) }
+    if (currentSelectedSpot != null) {
+        lastSelectedSpotForToolbar = currentSelectedSpot
+    }
+
+    // Clear stale radius override once DB catches up or selection changes
+    LaunchedEffect(selectedSpotId) {
+        activeResizeRadius = null
+    }
+
+    fun clampPanOffset(pan: Offset, scale: Float, viewportW: Float, viewportH: Float): Offset {
+        if (scale <= 1.001f || viewportW <= 0f || viewportH <= 0f) return Offset.Zero
+        val minX = viewportW * (1f - scale)
+        val minY = viewportH * (1f - scale)
+        return Offset(
+            x = pan.x.coerceIn(minX, 0f),
+            y = pan.y.coerceIn(minY, 0f)
+        )
+    }
+
+    fun applyCenteredZoom(targetScale: Float) {
+        val clampedScale = targetScale.coerceIn(1f, 4f)
+        if (clampedScale <= 1.01f) {
+            onTransformChange(1f, Offset.Zero)
+            return
+        }
+        val vw = canvasViewportSize.width.toFloat().coerceAtLeast(1f)
+        val vh = canvasViewportSize.height.toFloat().coerceAtLeast(1f)
+        val center = Offset(vw / 2f, vh / 2f)
+        val focalImage = (center - panOffset) / zoomScale
+        val rawPan = center - focalImage * clampedScale
+        onTransformChange(clampedScale, clampPanOffset(rawPan, clampedScale, vw, vh))
+    }
 
     val elapsedPresets = remember {
         listOf("t = 0m", "t = 15m", "t = 30m", "t = 1h", "t = 2h", "Overnight")
@@ -494,7 +571,7 @@ private fun PlateCaptureAndCalibrationCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Card Header: Numbered Badge [1] + Title + Compact Canvas Toolbar
+            // Card Header: Numbered Badge [1] + Title + Compact Toolbar (no 1.0x text, no duplicate Rotate)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -519,7 +596,7 @@ private fun PlateCaptureAndCalibrationCard(
                             )
                         }
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Plate Capture & Calibration",
                             fontWeight = FontWeight.Bold,
@@ -528,7 +605,7 @@ private fun PlateCaptureAndCalibrationCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Tap plate to add spots • Drag lines to calibrate Rf",
+                            text = "Pinch to zoom • Tap to add or select spots",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -537,72 +614,54 @@ private fun PlateCaptureAndCalibrationCard(
                     }
                 }
 
-                // Compact Zoom / Rotate / Photo toolbar
+                // Compact Zoom Out / Zoom In / Replace Photo buttons (no numeric 1.0x readout)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(
-                        onClick = { onZoomChange((zoomScale - 0.5f).coerceAtLeast(1f)) },
+                        onClick = { applyCenteredZoom((zoomScale - 0.5f).coerceAtLeast(1f)) },
                         enabled = zoomScale > 1.01f,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("canvas_zoom_out_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.ZoomOut,
                             contentDescription = "Zoom Out",
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Text(
-                        text = String.format(Locale.US, "%.1fx", zoomScale),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = CyanPrimary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                     IconButton(
-                        onClick = { onZoomChange((zoomScale + 0.5f).coerceAtMost(3f)) },
-                        enabled = zoomScale < 2.99f,
-                        modifier = Modifier.size(30.dp)
+                        onClick = { applyCenteredZoom((zoomScale + 0.5f).coerceAtMost(4f)) },
+                        enabled = zoomScale < 3.99f,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("canvas_zoom_in_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.ZoomIn,
                             contentDescription = "Zoom In",
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onRotate90,
-                        modifier = Modifier
-                            .size(30.dp)
-                            .testTag("canvas_rotate_90_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RotateRight,
-                            contentDescription = "Rotate 90°",
-                            tint = CyanPrimary,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     IconButton(
                         onClick = onReplacePhoto,
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .testTag("canvas_replace_photo_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.PhotoLibrary,
                             contentDescription = "Replace Plate Image",
                             tint = CyanPrimary,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
 
-            // Interactive Plate Image & Overlay Box
+            // Interactive Plate Image & Overlay Viewport Box
             val aspectRatio = remember(bitmap) {
                 if (bitmap != null && bitmap.height > 0 && bitmap.width > 0) {
                     (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.55f, 1.35f)
@@ -622,299 +681,495 @@ private fun PlateCaptureAndCalibrationCard(
                         MaterialTheme.colorScheme.outlineVariant,
                         RoundedCornerShape(14.dp)
                     )
+                    .onSizeChanged { canvasViewportSize = it }
                     .testTag("tlc_interactive_canvas")
             ) {
+                // Unified Screen-Space Gesture Layer wrapping the Transformed Image + Canvas
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = zoomScale
-                            scaleY = zoomScale
-                            translationX = panOffset.x
-                            translationY = panOffset.y
-                        }
                         .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { tapOffset ->
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    val h = size.height.toFloat().coerceAtLeast(1f)
-                                    val normX = (tapOffset.x / w).coerceIn(0.03f, 0.97f)
-                                    val normY = (tapOffset.y / h).coerceIn(0.03f, 0.97f)
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val minDim = min(w, h)
+                                val touchSlop = viewConfiguration.touchSlop
 
-                                    val hitThresholdPx = 28.dp.toPx()
-                                    val tappedSpot = currentSpots.minByOrNull { spot ->
-                                        hypot(
-                                            (spot.x * w) - tapOffset.x,
-                                            (spot.y * h) - tapOffset.y
-                                        )
-                                    }?.takeIf { spot ->
-                                        val dist = hypot(
-                                            (spot.x * w) - tapOffset.x,
-                                            (spot.y * h) - tapOffset.y
-                                        )
-                                        val spotRadiusPx = spot.radius * min(w, h)
-                                        dist <= maxOf(hitThresholdPx, spotRadiusPx * 1.2f)
+                                var localZoom = currentZoom
+                                var localPan = currentPan
+                                var localBaseY = currentBaselineY
+                                var localFrontY = currentSolventFrontY
+
+                                val downScreen = down.position
+
+                                // Helper to convert screen space -> image space:
+                                // imagePoint = (screenPoint - panOffset) / zoomScale
+                                fun screenToImage(screenPt: Offset): Offset {
+                                    return (screenPt - localPan) / localZoom
+                                }
+
+                                // Hit-test spots in screen space (generous touch radius adjusted for zoomScale)
+                                val spotMinHitScreenPx = 28.dp.toPx()
+                                val hitSpot = currentSpots
+                                    .mapNotNull { spot ->
+                                        val spotScreenX = spot.x * w * localZoom + localPan.x
+                                        val spotScreenY = spot.y * h * localZoom + localPan.y
+                                        val spotVisualRadiusPx = (spot.radius.coerceIn(0.015f, 0.15f) * minDim)
+                                            .coerceAtLeast(10.dp.toPx()) * localZoom
+                                        val hitRadiusPx = maxOf(spotMinHitScreenPx, spotVisualRadiusPx * 1.25f)
+                                        val dist = hypot(spotScreenX - downScreen.x, spotScreenY - downScreen.y)
+                                        if (dist <= hitRadiusPx) spot to dist else null
+                                    }
+                                    .minByOrNull { it.second }
+                                    ?.first
+
+                                // Hit-test Solvent Front & Baseline handles in screen space
+                                val hitLinePx = 24.dp.toPx()
+                                val frontScreenY = localFrontY * h * localZoom + localPan.y
+                                val baseScreenY = localBaseY * h * localZoom + localPan.y
+                                val frontDist = abs(downScreen.y - frontScreenY)
+                                val baseDist = abs(downScreen.y - baseScreenY)
+
+                                var activeTarget = when {
+                                    hitSpot != null -> CanvasDragTarget.SPOT
+                                    frontDist <= hitLinePx && frontDist <= baseDist -> CanvasDragTarget.SOLVENT_FRONT
+                                    baseDist <= hitLinePx -> CanvasDragTarget.BASELINE
+                                    localZoom > 1.01f -> CanvasDragTarget.PAN_CANVAS
+                                    else -> CanvasDragTarget.NONE
+                                }
+
+                                var activeSpotId: String? = hitSpot?.id
+                                var dragSpotX = hitSpot?.x ?: 0.5f
+                                var dragSpotY = hitSpot?.y ?: 0.5f
+
+                                var totalDragDist = 0f
+                                var isDragging = false
+                                var wasMultiTouch = false
+                                var wasConsumedByParent = false
+                                var lastPersistTimeMs = 0L
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) {
+                                        if (event.changes.any { it.isConsumed }) {
+                                            wasConsumedByParent = true
+                                        }
+                                        break
                                     }
 
-                                    if (tappedSpot != null) {
-                                        onSelectAndEditSpot(tappedSpot.id)
+                                    // Priority 1: Two or more fingers -> always pinch-to-zoom & pan canvas smoothly
+                                    if (pressed.size >= 2) {
+                                        if (!wasMultiTouch) {
+                                            wasMultiTouch = true
+                                            // If a single-finger spot drag had started, commit cleanly
+                                            if (isDragging && activeTarget == CanvasDragTarget.SPOT && activeSpotId != null) {
+                                                onMoveSpot(activeSpotId!!, dragSpotX, dragSpotY)
+                                                activeDragSpotPos = null
+                                            }
+                                            activeTarget = CanvasDragTarget.NONE
+                                            isDragging = true
+                                        }
+
+                                        val zoomChange = event.calculateZoom()
+                                        val panDelta = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+
+                                        if (centroid != Offset.Unspecified) {
+                                            val newScale = (localZoom * zoomChange).coerceIn(1f, 4f)
+                                            val focalImage = (centroid - localPan) / localZoom
+                                            val rawPan = (centroid + panDelta) - focalImage * newScale
+                                            localZoom = newScale
+                                            localPan = clampPanOffset(rawPan, newScale, w, h)
+                                            onTransformChange(localZoom, localPan)
+                                        }
+
+                                        event.changes.forEach { it.consume() }
+                                        continue
+                                    }
+
+                                    // Ignore leftover single finger release after a 2-finger pinch
+                                    if (wasMultiTouch) {
+                                        event.changes.forEach { it.consume() }
+                                        continue
+                                    }
+
+                                    val change = pressed.first()
+                                    val delta = change.positionChange()
+                                    totalDragDist += delta.getDistance()
+
+                                    if (activeTarget != CanvasDragTarget.NONE) {
+                                        // Consume immediately so LazyColumn never hijacks spot/guide/zoomed-pan drags
+                                        change.consume()
+
+                                        if (!isDragging && totalDragDist > touchSlop * 0.45f) {
+                                            isDragging = true
+                                            if (activeTarget == CanvasDragTarget.SPOT && activeSpotId != null) {
+                                                onSelectSpot(activeSpotId)
+                                            }
+                                        }
+
+                                        if (isDragging && delta != Offset.Zero) {
+                                            val nowMs = System.currentTimeMillis()
+                                            when (activeTarget) {
+                                                // Priority 2: Single finger on Spot -> 1:1 normalized drag, no canvas pan
+                                                CanvasDragTarget.SPOT -> {
+                                                    val id = activeSpotId
+                                                    if (id != null) {
+                                                        dragSpotX = (dragSpotX + delta.x / (w * localZoom)).coerceIn(0.03f, 0.97f)
+                                                        dragSpotY = (dragSpotY + delta.y / (h * localZoom)).coerceIn(0.03f, 0.97f)
+                                                        activeDragSpotPos = id to Offset(dragSpotX, dragSpotY)
+                                                        if (nowMs - lastPersistTimeMs >= 100L) {
+                                                            lastPersistTimeMs = nowMs
+                                                            onMoveSpot(id, dragSpotX, dragSpotY)
+                                                        }
+                                                    }
+                                                }
+
+                                                // Priority 3: Single finger on Solvent Front -> vertical drag, no canvas pan
+                                                CanvasDragTarget.SOLVENT_FRONT -> {
+                                                    val maxFront = (localBaseY - 0.06f).coerceAtLeast(0.04f)
+                                                    localFrontY = (localFrontY + delta.y / (h * localZoom)).coerceIn(0.03f, maxFront)
+                                                    onGuidesPreview(localBaseY, localFrontY)
+                                                    if (nowMs - lastPersistTimeMs >= 100L) {
+                                                        lastPersistTimeMs = nowMs
+                                                        onGuidesChanged(localBaseY, localFrontY)
+                                                    }
+                                                }
+
+                                                // Priority 3: Single finger on Baseline -> vertical drag, no canvas pan
+                                                CanvasDragTarget.BASELINE -> {
+                                                    val minBase = (localFrontY + 0.06f).coerceAtMost(0.96f)
+                                                    localBaseY = (localBaseY + delta.y / (h * localZoom)).coerceIn(minBase, 0.97f)
+                                                    onGuidesPreview(localBaseY, localFrontY)
+                                                    if (nowMs - lastPersistTimeMs >= 100L) {
+                                                        lastPersistTimeMs = nowMs
+                                                        onGuidesChanged(localBaseY, localFrontY)
+                                                    }
+                                                }
+
+                                                // Priority 4: Single finger on empty canvas while zoomed in -> pan within bounds
+                                                CanvasDragTarget.PAN_CANVAS -> {
+                                                    localPan = clampPanOffset(localPan + delta, localZoom, w, h)
+                                                    onTransformChange(localZoom, localPan)
+                                                }
+
+                                                CanvasDragTarget.NONE -> Unit
+                                            }
+                                        }
                                     } else {
-                                        onTapAddSpot(normX, normY)
+                                        // Unzoomed empty area: do NOT consume movement so parent LazyColumn scrolls naturally
+                                        if (change.isConsumed) {
+                                            wasConsumedByParent = true
+                                        }
                                     }
                                 }
-                            )
-                        }
-                        .pointerInput(Unit) {
-                            var activeTarget = CanvasDragTarget.NONE
-                            var activeSpotId: String? = null
 
-                            detectDragGestures(
-                                onDragStart = { startOffset ->
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    val h = size.height.toFloat().coerceAtLeast(1f)
-                                    val hitSpotPx = 30.dp.toPx()
-                                    val hitLinePx = 24.dp.toPx()
-
-                                    val nearestSpot = currentSpots.minByOrNull { spot ->
-                                        hypot(
-                                            (spot.x * w) - startOffset.x,
-                                            (spot.y * h) - startOffset.y
-                                        )
-                                    }
-                                    val spotDist = nearestSpot?.let { spot ->
-                                        hypot(
-                                            (spot.x * w) - startOffset.x,
-                                            (spot.y * h) - startOffset.y
-                                        )
-                                    } ?: Float.MAX_VALUE
-
-                                    val frontY = currentSolventFrontY * h
-                                    val baseY = currentBaselineY * h
-                                    val frontDist = abs(startOffset.y - frontY)
-                                    val baseDist = abs(startOffset.y - baseY)
-
-                                    when {
-                                        nearestSpot != null && spotDist <= hitSpotPx -> {
-                                            activeTarget = CanvasDragTarget.SPOT
-                                            activeSpotId = nearestSpot.id
-                                        }
-                                        frontDist <= hitLinePx && frontDist <= baseDist -> {
-                                            activeTarget = CanvasDragTarget.SOLVENT_FRONT
-                                            activeSpotId = null
-                                        }
-                                        baseDist <= hitLinePx -> {
-                                            activeTarget = CanvasDragTarget.BASELINE
-                                            activeSpotId = null
-                                        }
-                                        currentZoom > 1.01f -> {
-                                            activeTarget = CanvasDragTarget.PAN_CANVAS
-                                            activeSpotId = null
-                                        }
-                                        else -> {
-                                            activeTarget = CanvasDragTarget.NONE
-                                            activeSpotId = null
-                                        }
-                                    }
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    val h = size.height.toFloat().coerceAtLeast(1f)
-
+                                // Gesture ended: finalize any active drag
+                                if (isDragging) {
                                     when (activeTarget) {
                                         CanvasDragTarget.SPOT -> {
-                                            val id = activeSpotId ?: return@detectDragGestures
-                                            val newX = (change.position.x / w).coerceIn(0.03f, 0.97f)
-                                            val newY = (change.position.y / h).coerceIn(0.03f, 0.97f)
-                                            onMoveSpot(id, newX, newY)
+                                            val id = activeSpotId
+                                            if (id != null) {
+                                                onMoveSpot(id, dragSpotX, dragSpotY)
+                                            }
+                                            activeDragSpotPos = null
                                         }
-                                        CanvasDragTarget.SOLVENT_FRONT -> {
-                                            val maxFront = (currentBaselineY - 0.06f).coerceAtLeast(0.04f)
-                                            val newFrontY = (change.position.y / h).coerceIn(0.03f, maxFront)
-                                            onGuidesChanged(currentBaselineY, newFrontY)
-                                        }
+                                        CanvasDragTarget.SOLVENT_FRONT,
                                         CanvasDragTarget.BASELINE -> {
-                                            val minBase = (currentSolventFrontY + 0.06f).coerceAtMost(0.96f)
-                                            val newBaseY = (change.position.y / h).coerceIn(minBase, 0.97f)
-                                            onGuidesChanged(newBaseY, currentSolventFrontY)
+                                            onGuidesChanged(localBaseY, localFrontY)
                                         }
-                                        CanvasDragTarget.PAN_CANVAS -> {
-                                            val maxPanX = (w * (currentZoom - 1f)) / 2f
-                                            val maxPanY = (h * (currentZoom - 1f)) / 2f
-                                            onPanChange(
-                                                Offset(
-                                                    x = (currentPan.x + dragAmount.x * currentZoom).coerceIn(-maxPanX, maxPanX),
-                                                    y = (currentPan.y + dragAmount.y * currentZoom).coerceIn(-maxPanY, maxPanY)
-                                                )
-                                            )
-                                        }
-                                        CanvasDragTarget.NONE -> Unit
+                                        else -> Unit
                                     }
-                                },
-                                onDragEnd = {
-                                    activeTarget = CanvasDragTarget.NONE
-                                    activeSpotId = null
-                                },
-                                onDragCancel = {
-                                    activeTarget = CanvasDragTarget.NONE
-                                    activeSpotId = null
+                                } else if (!wasMultiTouch && !wasConsumedByParent && totalDragDist <= touchSlop) {
+                                    // Quick Tap handling
+                                    if (hitSpot != null) {
+                                        // Priority 5: Quick tap on existing Spot -> select it (show floating toolbar)
+                                        onSelectSpot(hitSpot.id)
+                                    } else if (activeTarget != CanvasDragTarget.SOLVENT_FRONT &&
+                                        activeTarget != CanvasDragTarget.BASELINE
+                                    ) {
+                                        // Priority 6: Quick tap on empty area -> deselect if selected, else add new spot
+                                        if (currentSelectedSpotId != null) {
+                                            onSelectSpot(null)
+                                        } else {
+                                            val imgPt = screenToImage(downScreen)
+                                            val normX = (imgPt.x / w).coerceIn(0.03f, 0.97f)
+                                            val normY = (imgPt.y / h).coerceIn(0.03f, 0.97f)
+                                            onTapAddSpot(normX, normY)
+                                        }
+                                    }
                                 }
-                            )
+                            }
                         }
                 ) {
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "TLC Plate Image",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    // Overlay Canvas: Solvent Front, Baseline, and Spot Markers
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val w = size.width
-                        val h = size.height
-                        val minDim = min(w, h)
-                        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
-
-                        val frontYPx = solventFrontY.coerceIn(0f, 1f) * h
-                        val baseYPx = baselineY.coerceIn(0f, 1f) * h
-
-                        val labelTextPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.WHITE
-                            textSize = 11.sp.toPx()
-                            typeface = android.graphics.Typeface.create(
-                                android.graphics.Typeface.DEFAULT,
-                                android.graphics.Typeface.BOLD
+                    // Transformed Visual Layer using Top-Left TransformOrigin(0f, 0f) matching
+                    // screenPoint = imagePoint * zoomScale + panOffset
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                scaleX = zoomScale
+                                scaleY = zoomScale
+                                translationX = panOffset.x
+                                translationY = panOffset.y
+                            }
+                    ) {
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "TLC Plate Image",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
 
-                        // 1. Solvent Front Line (Top Dashed Blue/Teal Line)
-                        val solventFrontColor = CyanPrimary
-                        drawLine(
-                            color = solventFrontColor,
-                            start = Offset(0f, frontYPx),
-                            end = Offset(w, frontYPx),
-                            strokeWidth = 2.5.dp.toPx(),
-                            pathEffect = dashEffect
-                        )
-                        val frontBadgeText = "Solvent Front (Rf = 1.00) ↕"
-                        val frontTextWidth = labelTextPaint.measureText(frontBadgeText)
-                        val frontPillHeight = 22.dp.toPx()
-                        val frontPillTop = (frontYPx - frontPillHeight / 2f).coerceIn(2f, h - frontPillHeight - 2f)
-                        drawRoundRect(
-                            color = solventFrontColor,
-                            topLeft = Offset(8.dp.toPx(), frontPillTop),
-                            size = Size(frontTextWidth + 16.dp.toPx(), frontPillHeight),
-                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                        )
-                        drawContext.canvas.nativeCanvas.drawText(
-                            frontBadgeText,
-                            16.dp.toPx(),
-                            frontPillTop + frontPillHeight * 0.70f,
-                            labelTextPaint
-                        )
+                        // Overlay Canvas: Solvent Front, Baseline, and Spot Markers
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val minDim = min(w, h)
+                            val invZoom = (1f / zoomScale.coerceAtLeast(1f))
+                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(16f * invZoom, 10f * invZoom), 0f)
 
-                        // 2. Baseline Line (Bottom Dashed Red/Orange Line)
-                        val baselineColor = Color(0xFFDC2626)
-                        drawLine(
-                            color = baselineColor,
-                            start = Offset(0f, baseYPx),
-                            end = Offset(w, baseYPx),
-                            strokeWidth = 2.5.dp.toPx(),
-                            pathEffect = dashEffect
-                        )
-                        val baseBadgeText = "Baseline (Rf = 0.00) ↕"
-                        val baseTextWidth = labelTextPaint.measureText(baseBadgeText)
-                        val basePillHeight = 22.dp.toPx()
-                        val basePillTop = (baseYPx - basePillHeight / 2f).coerceIn(2f, h - basePillHeight - 2f)
-                        drawRoundRect(
-                            color = baselineColor,
-                            topLeft = Offset(8.dp.toPx(), basePillTop),
-                            size = Size(baseTextWidth + 16.dp.toPx(), basePillHeight),
-                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                        )
-                        drawContext.canvas.nativeCanvas.drawText(
-                            baseBadgeText,
-                            16.dp.toPx(),
-                            basePillTop + basePillHeight * 0.70f,
-                            labelTextPaint
-                        )
+                            val frontYPx = solventFrontY.coerceIn(0f, 1f) * h
+                            val baseYPx = baselineY.coerceIn(0f, 1f) * h
 
-                        // 3. Interactive Spot Markers
-                        val spotLabelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.WHITE
-                            textSize = 10.sp.toPx()
-                            typeface = android.graphics.Typeface.create(
-                                android.graphics.Typeface.MONOSPACE,
-                                android.graphics.Typeface.BOLD
-                            )
-                        }
-
-                        spots.forEach { spot ->
-                            val cx = spot.x.coerceIn(0f, 1f) * w
-                            val cy = spot.y.coerceIn(0f, 1f) * h
-                            val rPx = (spot.radius.coerceIn(0.015f, 0.15f) * minDim).coerceAtLeast(10.dp.toPx())
-                            val roleColor = Color(spot.role.colorHex)
-                            val isSelected = spot.id == selectedSpotId
-
-                            if (isSelected) {
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    radius = rPx * 1.65f,
-                                    center = Offset(cx, cy),
-                                    style = Stroke(
-                                        width = 1.5.dp.toPx(),
-                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
-                                    )
+                            val labelTextPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.WHITE
+                                textSize = 11.sp.toPx() * invZoom.coerceIn(0.45f, 1f)
+                                typeface = android.graphics.Typeface.create(
+                                    android.graphics.Typeface.DEFAULT,
+                                    android.graphics.Typeface.BOLD
                                 )
                             }
 
-                            drawCircle(
-                                color = roleColor.copy(alpha = 0.30f),
-                                radius = rPx,
-                                center = Offset(cx, cy)
+                            // 1. Solvent Front Line (Top Dashed Blue/Teal Line)
+                            val solventFrontColor = CyanPrimary
+                            drawLine(
+                                color = solventFrontColor,
+                                start = Offset(0f, frontYPx),
+                                end = Offset(w, frontYPx),
+                                strokeWidth = 2.5.dp.toPx() * invZoom,
+                                pathEffect = dashEffect
                             )
-                            drawCircle(
-                                color = Color.White,
-                                radius = rPx,
-                                center = Offset(cx, cy),
-                                style = Stroke(width = if (isSelected) 3.dp.toPx() else 2.dp.toPx())
-                            )
-                            drawCircle(
-                                color = roleColor,
-                                radius = rPx,
-                                center = Offset(cx, cy),
-                                style = Stroke(width = if (isSelected) 2.2.dp.toPx() else 1.5.dp.toPx())
-                            )
-
-                            drawCircle(
-                                color = roleColor,
-                                radius = 3.dp.toPx(),
-                                center = Offset(cx, cy)
-                            )
-
-                            val shortTag = spot.name.trim().take(10).ifEmpty { spot.role.shortCode }
-                            val tagText = String.format(Locale.US, "%s (%.2f)", shortTag, spot.rfValue)
-                            val tagW = spotLabelPaint.measureText(tagText) + 12.dp.toPx()
-                            val tagH = 18.dp.toPx()
-                            val tagLeft = (cx - tagW / 2f).coerceIn(4f, (w - tagW - 4f).coerceAtLeast(4f))
-                            val tagTop = (cy - rPx - tagH - 4.dp.toPx()).coerceIn(4f, (h - tagH - 4f).coerceAtLeast(4f))
-
+                            val pillScale = invZoom.coerceIn(0.45f, 1f)
+                            val frontBadgeText = "Solvent Front (Rf = 1.00) ↕"
+                            val frontTextWidth = labelTextPaint.measureText(frontBadgeText)
+                            val frontPillHeight = 22.dp.toPx() * pillScale
+                            val frontPillTop = (frontYPx - frontPillHeight / 2f).coerceIn(2f, h - frontPillHeight - 2f)
                             drawRoundRect(
-                                color = roleColor,
-                                topLeft = Offset(tagLeft, tagTop),
-                                size = Size(tagW, tagH),
-                                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                                color = solventFrontColor,
+                                topLeft = Offset(8.dp.toPx() * pillScale, frontPillTop),
+                                size = Size(frontTextWidth + 16.dp.toPx() * pillScale, frontPillHeight),
+                                cornerRadius = CornerRadius(6.dp.toPx() * pillScale, 6.dp.toPx() * pillScale)
                             )
                             drawContext.canvas.nativeCanvas.drawText(
-                                tagText,
-                                tagLeft + 6.dp.toPx(),
-                                tagTop + tagH * 0.73f,
-                                spotLabelPaint
+                                frontBadgeText,
+                                16.dp.toPx() * pillScale,
+                                frontPillTop + frontPillHeight * 0.70f,
+                                labelTextPaint
                             )
+
+                            // 2. Baseline Line (Bottom Dashed Red/Orange Line)
+                            val baselineColor = Color(0xFFDC2626)
+                            drawLine(
+                                color = baselineColor,
+                                start = Offset(0f, baseYPx),
+                                end = Offset(w, baseYPx),
+                                strokeWidth = 2.5.dp.toPx() * invZoom,
+                                pathEffect = dashEffect
+                            )
+                            val baseBadgeText = "Baseline (Rf = 0.00) ↕"
+                            val baseTextWidth = labelTextPaint.measureText(baseBadgeText)
+                            val basePillHeight = 22.dp.toPx() * pillScale
+                            val basePillTop = (baseYPx - basePillHeight / 2f).coerceIn(2f, h - basePillHeight - 2f)
+                            drawRoundRect(
+                                color = baselineColor,
+                                topLeft = Offset(8.dp.toPx() * pillScale, basePillTop),
+                                size = Size(baseTextWidth + 16.dp.toPx() * pillScale, basePillHeight),
+                                cornerRadius = CornerRadius(6.dp.toPx() * pillScale, 6.dp.toPx() * pillScale)
+                            )
+                            drawContext.canvas.nativeCanvas.drawText(
+                                baseBadgeText,
+                                16.dp.toPx() * pillScale,
+                                basePillTop + basePillHeight * 0.70f,
+                                labelTextPaint
+                            )
+
+                            // 3. Interactive Spot Markers
+                            val spotLabelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.WHITE
+                                textSize = 10.sp.toPx() * pillScale
+                                typeface = android.graphics.Typeface.create(
+                                    android.graphics.Typeface.MONOSPACE,
+                                    android.graphics.Typeface.BOLD
+                                )
+                            }
+
+                            spots.forEach { spot ->
+                                val livePos = if (activeDragSpotPos?.first == spot.id) {
+                                    activeDragSpotPos?.second
+                                } else {
+                                    null
+                                }
+                                val displayX = livePos?.x ?: spot.x
+                                val displayY = livePos?.y ?: spot.y
+                                val displayRadius = if (activeResizeRadius?.first == spot.id) {
+                                    activeResizeRadius?.second ?: spot.radius
+                                } else {
+                                    spot.radius
+                                }
+                                val displayRf = if (livePos != null) {
+                                    TlcAnalyzerEngine.calculateRf(
+                                        spotY = displayY,
+                                        baselineY = baselineY,
+                                        solventFrontY = solventFrontY
+                                    )
+                                } else {
+                                    spot.rfValue
+                                }
+
+                                val cx = displayX.coerceIn(0f, 1f) * w
+                                val cy = displayY.coerceIn(0f, 1f) * h
+                                val rPx = (displayRadius.coerceIn(0.015f, 0.15f) * minDim)
+                                    .coerceAtLeast(8.dp.toPx())
+                                val roleColor = Color(spot.role.colorHex)
+                                val isSelected = spot.id == selectedSpotId
+
+                                // Crisp dashed selection halo ring around selected spot
+                                if (isSelected) {
+                                    val haloRadius = rPx + 6.dp.toPx() * pillScale
+                                    val selDash = PathEffect.dashPathEffect(
+                                        floatArrayOf(10f * pillScale, 6f * pillScale),
+                                        0f
+                                    )
+                                    drawCircle(
+                                        color = Color.Black.copy(alpha = 0.45f),
+                                        radius = haloRadius,
+                                        center = Offset(cx, cy),
+                                        style = Stroke(
+                                            width = 3.dp.toPx() * invZoom,
+                                            pathEffect = selDash
+                                        )
+                                    )
+                                    drawCircle(
+                                        color = Color.White,
+                                        radius = haloRadius,
+                                        center = Offset(cx, cy),
+                                        style = Stroke(
+                                            width = 2.dp.toPx() * invZoom,
+                                            pathEffect = selDash
+                                        )
+                                    )
+                                }
+
+                                drawCircle(
+                                    color = roleColor.copy(alpha = if (isSelected) 0.34f else 0.28f),
+                                    radius = rPx,
+                                    center = Offset(cx, cy)
+                                )
+                                drawCircle(
+                                    color = Color.White,
+                                    radius = rPx,
+                                    center = Offset(cx, cy),
+                                    style = Stroke(width = (if (isSelected) 3.dp else 2.dp).toPx() * invZoom)
+                                )
+                                drawCircle(
+                                    color = roleColor,
+                                    radius = rPx,
+                                    center = Offset(cx, cy),
+                                    style = Stroke(width = (if (isSelected) 2.2.dp else 1.5.dp).toPx() * invZoom)
+                                )
+
+                                drawCircle(
+                                    color = roleColor,
+                                    radius = 3.dp.toPx() * pillScale,
+                                    center = Offset(cx, cy)
+                                )
+
+                                val shortTag = spot.name.trim().take(10).ifEmpty { spot.role.shortCode }
+                                val tagText = String.format(Locale.US, "%s (%.2f)", shortTag, displayRf)
+                                val tagW = spotLabelPaint.measureText(tagText) + 12.dp.toPx() * pillScale
+                                val tagH = 18.dp.toPx() * pillScale
+                                val tagLeft = (cx - tagW / 2f).coerceIn(4f, (w - tagW - 4f).coerceAtLeast(4f))
+                                val tagTop = (cy - rPx - tagH - 6.dp.toPx() * pillScale)
+                                    .coerceIn(4f, (h - tagH - 4f).coerceAtLeast(4f))
+
+                                drawRoundRect(
+                                    color = roleColor,
+                                    topLeft = Offset(tagLeft, tagTop),
+                                    size = Size(tagW, tagH),
+                                    cornerRadius = CornerRadius(5.dp.toPx() * pillScale, 5.dp.toPx() * pillScale)
+                                )
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    tagText,
+                                    tagLeft + 6.dp.toPx() * pillScale,
+                                    tagTop + tagH * 0.73f,
+                                    spotLabelPaint
+                                )
+                            }
                         }
+                    }
+                }
+
+                // Floating Quick-Action & Diameter Resize Pill Toolbar for Selected Spot
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = currentSelectedSpot != null,
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+                    exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { it / 2 },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                ) {
+                    val toolbarSpot = currentSelectedSpot ?: lastSelectedSpotForToolbar
+                    if (toolbarSpot != null) {
+                        val effectiveRadius = if (activeResizeRadius?.first == toolbarSpot.id) {
+                            activeResizeRadius?.second ?: toolbarSpot.radius
+                        } else {
+                            toolbarSpot.radius
+                        }.coerceIn(0.015f, 0.15f)
+                        var lastSliderSyncMs by remember(toolbarSpot.id) { mutableLongStateOf(0L) }
+
+                        SpotFloatingQuickToolbar(
+                            spot = toolbarSpot,
+                            currentRadius = effectiveRadius,
+                            onDecreaseRadius = {
+                                val next = (effectiveRadius - 0.006f).coerceIn(0.015f, 0.15f)
+                                activeResizeRadius = toolbarSpot.id to next
+                                onUpdateSpotRadius(toolbarSpot.id, next)
+                            },
+                            onIncreaseRadius = {
+                                val next = (effectiveRadius + 0.006f).coerceIn(0.015f, 0.15f)
+                                activeResizeRadius = toolbarSpot.id to next
+                                onUpdateSpotRadius(toolbarSpot.id, next)
+                            },
+                            onRadiusSliderChange = { next ->
+                                val clamped = next.coerceIn(0.015f, 0.15f)
+                                activeResizeRadius = toolbarSpot.id to clamped
+                                val now = System.currentTimeMillis()
+                                if (now - lastSliderSyncMs >= 80L) {
+                                    lastSliderSyncMs = now
+                                    onUpdateSpotRadius(toolbarSpot.id, clamped)
+                                }
+                            },
+                            onRadiusSliderFinished = {
+                                val finalRadius = (activeResizeRadius?.second ?: effectiveRadius)
+                                    .coerceIn(0.015f, 0.15f)
+                                onUpdateSpotRadius(toolbarSpot.id, finalRadius)
+                            },
+                            onEdit = { onOpenSpotEditor(toolbarSpot.id) },
+                            onDelete = {
+                                activeResizeRadius = null
+                                onDeleteSpot(toolbarSpot.id)
+                            },
+                            onDone = {
+                                activeResizeRadius = null
+                                onSelectSpot(null)
+                            }
+                        )
                     }
                 }
             }
@@ -1000,6 +1255,198 @@ private fun PlateCaptureAndCalibrationCard(
 }
 
 /**
+ * Compact floating pill toolbar anchored at the bottom of the TLC canvas when a spot is selected.
+ * Provides direct spot diameter resizing (- / Slider / +) plus Edit, Delete, and Done actions.
+ */
+@Composable
+private fun SpotFloatingQuickToolbar(
+    spot: TlcSpot,
+    currentRadius: Float,
+    onDecreaseRadius: () -> Unit,
+    onIncreaseRadius: () -> Unit,
+    onRadiusSliderChange: (Float) -> Unit,
+    onRadiusSliderFinished: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onDone: () -> Unit
+) {
+    val roleColor = Color(spot.role.colorHex)
+    val displayTitle = spot.name.trim().ifEmpty { spot.role.displayName }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shadowElevation = 6.dp,
+        tonalElevation = 4.dp,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 340.dp)
+            .pointerInput(Unit) {
+                // Absorb background taps inside the floating pill so they never leak to the canvas underneath
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                }
+            }
+            .testTag("spot_floating_quick_toolbar")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            // Top Row: Selected spot identity + Quick Actions (Edit, Delete, Done)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(roleColor)
+                    )
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = String.format(Locale.US, "Rf %.2f", spot.rfValue),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("spot_toolbar_edit_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Spot Details",
+                            tint = CyanPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("spot_toolbar_delete_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Delete Spot",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(18.dp)
+                            .padding(horizontal = 2.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    )
+                    IconButton(
+                        onClick = onDone,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("spot_toolbar_done_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Done Editing Spot",
+                            tint = EmeraldGreen,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            )
+
+            // Bottom Row: Direct Spot Diameter Resize (- / Slider / +)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(
+                    onClick = onDecreaseRadius,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("spot_toolbar_decrease_radius")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Remove,
+                        contentDescription = "Decrease Spot Diameter",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Slider(
+                    value = currentRadius.coerceIn(0.015f, 0.15f),
+                    onValueChange = onRadiusSliderChange,
+                    onValueChangeFinished = onRadiusSliderFinished,
+                    valueRange = 0.015f..0.15f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = roleColor,
+                        activeTrackColor = roleColor,
+                        inactiveTrackColor = roleColor.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("spot_toolbar_radius_slider")
+                )
+
+                IconButton(
+                    onClick = onIncreaseRadius,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("spot_toolbar_increase_radius")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Increase Spot Diameter",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * Section Card [2] — Marked Spots (step badge `2` in soft blue).
  */
 @Composable
@@ -1078,7 +1525,7 @@ private fun LiveMarkedSpotsCard(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "+ Spot",
+                        text = "Add Spot",
                         fontWeight = FontWeight.Bold,
                         color = CyanPrimary,
                         maxLines = 1,
@@ -1626,7 +2073,7 @@ private fun SpotEditorBottomSheet(
     var nameInput by remember(spot.id) { mutableStateOf(spot.name) }
     var selectedRole by remember(spot.id) { mutableStateOf(spot.role) }
     var selectedLane by remember(spot.id) { mutableStateOf(spot.lane) }
-    var radiusInput by remember(spot.id) { mutableFloatStateOf(spot.radius.coerceIn(0.015f, 0.12f)) }
+    var radiusInput by remember(spot.id) { mutableFloatStateOf(spot.radius.coerceIn(0.015f, 0.15f)) }
 
     val suggestionNames = remember(previousSpotNames) {
         (previousSpotNames + listOf("Starting Material", "Product", "Intermediate", "Byproduct"))
@@ -1831,7 +2278,7 @@ private fun SpotEditorBottomSheet(
                         radiusInput = newRadius
                         onUpdateSpot(nameInput, selectedRole, selectedLane, newRadius)
                     },
-                    valueRange = 0.015f..0.12f,
+                    valueRange = 0.015f..0.15f,
                     colors = SliderDefaults.colors(
                         thumbColor = CyanPrimary,
                         activeTrackColor = CyanPrimary

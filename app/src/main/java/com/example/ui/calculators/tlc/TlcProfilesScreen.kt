@@ -144,7 +144,7 @@ fun TlcProfilesScreen(
                     showCreateOrEditDialog = true
                 },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("+ New Reaction Profile", fontWeight = FontWeight.Bold) },
+                text = { Text("New Reaction Profile", fontWeight = FontWeight.Bold) },
                 containerColor = PrimaryPurple,
                 contentColor = Color.White,
                 modifier = Modifier.testTag("new_reaction_profile_fab")

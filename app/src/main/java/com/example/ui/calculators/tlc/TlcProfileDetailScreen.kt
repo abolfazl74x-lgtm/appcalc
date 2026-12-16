@@ -294,7 +294,7 @@ fun TlcProfileDetailScreen(
                 icon = { Icon(Icons.Default.AddAPhoto, contentDescription = null) },
                 text = {
                     Text(
-                        text = "+ Add TLC Plate",
+                        text = "Add TLC Plate",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false

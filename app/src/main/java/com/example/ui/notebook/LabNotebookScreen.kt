@@ -52,8 +52,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.widget.Toast
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.filled.MoreVert
@@ -63,10 +70,11 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,10 +82,14 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.db.BlockType
+import com.example.data.db.LabNote
 import com.example.data.db.NoteBlock
 import com.example.ui.theme.OutlineColor
 import com.example.ui.theme.PrimaryPurple
 import com.example.ui.theme.TextDark
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -219,6 +231,111 @@ fun LabNotebookScreen(
         }
     )
 
+    // Isolated state for "Export as Folder (For AI)" (read-only copy to public Downloads)
+    val aiExportScope = rememberCoroutineScope()
+    var isExportingAiFolder by remember { mutableStateOf(false) }
+    var aiExportResult by remember { mutableStateOf<AiFolderExportResult?>(null) }
+
+    fun triggerAiFolderExport() {
+        val hasContent = title.isNotBlank() ||
+            blocks.any { it.type != BlockType.TEXT || it.textContent.isNotBlank() }
+        if (!hasContent) {
+            Toast.makeText(context, "Nothing to export.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val snapshotNote = LabNote(
+            id = if (noteId != -1) noteId else 0,
+            title = title.ifBlank { "Untitled Note" },
+            blocks = blocks,
+            timestamp = noteTimestamp,
+            imageUris = blocks.filter { it.type == BlockType.IMAGE }.flatMap { it.getAllImageUris() }
+        )
+        isExportingAiFolder = true
+        aiExportScope.launch {
+            val exportOutcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    LabNoteAiFolderExporter(context.applicationContext).exportToAiFolder(snapshotNote)
+                }
+            }
+            isExportingAiFolder = false
+            exportOutcome
+                .onSuccess { result ->
+                    aiExportResult = result
+                }
+                .onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        "AI Folder export failed: ${err.localizedMessage ?: "Unknown error"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+        }
+    }
+
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { isGranted ->
+            if (isGranted) {
+                triggerAiFolderExport()
+            } else {
+                Toast.makeText(
+                    context,
+                    "Storage permission is required on Android 9 and below to save into Downloads",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    )
+
+    if (isExportingAiFolder) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Exporting for AI…", fontWeight = FontWeight.Bold) },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(vertical = 8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = PrimaryPurple,
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 3.dp
+                    )
+                    Text(
+                        text = "Copying note timeline and media files to public Downloads…",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    aiExportResult?.let { result ->
+        AiFolderExportConfirmationDialog(
+            result = result,
+            onShareFiles = {
+                try {
+                    val shareIntent = LabNoteAiFolderExporter(context).createShareMultipleIntent(result)
+                    context.startActivity(shareIntent)
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "Unable to share files: ${e.localizedMessage ?: "Unknown error"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onCopyPrompt = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("LabNote AI Prompt", result.aiPrompt))
+                Toast.makeText(context, "AI prompt copied to clipboard", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { aiExportResult = null }
+        )
+    }
+
     Scaffold(
         topBar = {
             var showExportMenu by remember { mutableStateOf(false) }
@@ -304,6 +421,40 @@ fun LabNotebookScreen(
                                 showExportMenu = false
                                 viewModel.exportNotebook(ExportFormat.ZIP)
                             }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Export as Folder (For AI)",
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PrimaryPurple
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Folder,
+                                    contentDescription = "Export as Folder for AI",
+                                    tint = PrimaryPurple
+                                )
+                            },
+                            onClick = {
+                                showExportMenu = false
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        triggerAiFolderExport()
+                                    } else {
+                                        legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                    }
+                                } else {
+                                    triggerAiFolderExport()
+                                }
+                            },
+                            modifier = Modifier.testTag("export_ai_folder_menu_item")
                         )
                     }
                 }
@@ -768,3 +919,167 @@ fun NoteEditorScreen(
         onNavigateToReferenceCenter = onNavigateToReferenceCenter
     )
 }
+
+@Composable
+private fun AiFolderExportConfirmationDialog(
+    result: AiFolderExportResult,
+    onShareFiles: () -> Unit,
+    onCopyPrompt: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val fileSummary = buildString {
+        append("${result.totalFiles} ${if (result.totalFiles == 1) "file" else "files"} saved")
+        val details = buildList {
+            add("1 text timeline")
+            if (result.imageCount > 0) {
+                add("${result.imageCount} ${if (result.imageCount == 1) "image" else "images"}")
+            }
+            if (result.audioCount > 0) {
+                add("${result.audioCount} audio")
+            }
+        }
+        append(" (${details.joinToString(", ")})")
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = Color.White,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFDCFCE7)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Export succeeded",
+                        tint = Color(0xFF15803D),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Text(
+                    text = "Exported for AI",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextDark
+                )
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFF8FAFC),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "SAVED FOLDER",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF64748B)
+                        )
+                        Text(
+                            text = result.displayFolderPath,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF0F172A)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = fileSummary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = PrimaryPurple
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFF5F3FF),
+                    border = BorderStroke(1.dp, Color(0xFFDDD6FE)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Open your AI app (e.g., Gemini), select all files inside this folder, and send.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF4C1D95),
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = onShareFiles,
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("ai_export_share_files_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Share Files Now", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    OutlinedButton(
+                        onClick = onCopyPrompt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PrimaryPurple.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("ai_export_copy_prompt_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = null,
+                            tint = PrimaryPurple,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Copy AI Prompt",
+                            color = PrimaryPurple,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("ai_export_done_btn")
+            ) {
+                Text("Done", fontWeight = FontWeight.Bold, color = TextDark)
+            }
+        }
+    )
+}
+
