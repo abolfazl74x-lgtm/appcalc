@@ -127,6 +127,7 @@ import com.example.ui.wellness.labflow.LabFlowScreen
 import com.example.ui.wellness.labflow.LabFlowViewModel
 import com.example.ui.wellness.cipherlab.CipherLabScreen
 import com.example.ui.wellness.cipherlab.CipherLabViewModel
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
@@ -144,7 +145,10 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.labSurfaceTexture
 
 @Composable
-fun LabCalculatorApp() {
+fun LabCalculatorApp(
+    pendingOpenRoute: String? = null,
+    onConsumePendingRoute: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val dashboardViewModel: DashboardViewModel = viewModel()
     val context = LocalContext.current
@@ -156,6 +160,18 @@ fun LabCalculatorApp() {
     val beakerState by beakerManager.state.collectAsStateWithLifecycle()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+
+    LaunchedEffect(pendingOpenRoute) {
+        val target = pendingOpenRoute
+        if (!target.isNullOrBlank()) {
+            if (currentRoute != target) {
+                navController.navigate(target) {
+                    launchSingleTop = true
+                }
+            }
+            onConsumePendingRoute()
+        }
+    }
 
     MyApplicationTheme(
         themeMode = themeMode,

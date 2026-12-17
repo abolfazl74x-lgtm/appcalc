@@ -171,6 +171,7 @@ class BackupRestoreManager(private val context: Context) {
             val outputStream = appContext.contentResolver.openOutputStream(destinationUri)
                 ?: throw IllegalStateException("Unable to open output stream for selected backup file.")
 
+            var tlcExportSummary = TlcBackupArchiveHelper.TlcArchiveExportSummary()
             outputStream.use { rawOut ->
                 ZipOutputStream(BufferedOutputStream(rawOut)).use { zos ->
                     // 1. manifest.json
@@ -208,14 +209,23 @@ class BackupRestoreManager(private val context: Context) {
                             .replace('\\', '/')
                         writeFileZipEntry(zos, "files/notebook_media/$relPath", mediaFile)
                     }
+
+                    // 7. tlc_analyzer/ (additive, isolated namespace)
+                    tlcExportSummary = TlcBackupArchiveHelper.writeToZip(appContext, zos, gson)
                 }
+            }
+
+            val tlcExportNote = if (tlcExportSummary.profilesCount > 0 || tlcExportSummary.platesCount > 0) {
+                ", ${tlcExportSummary.profilesCount} TLC profiles"
+            } else {
+                ""
             }
 
             onStatusChange(
                 BackupRestoreStatus.Success(
                     isRestore = false,
                     summary = summary,
-                    message = "Full backup archive created successfully (${summary.labNotesCount} notes, ${summary.sdsPdfsCount} SDS PDFs, ${summary.preferencesCount} preference keys)."
+                    message = "Full backup archive created successfully (${summary.labNotesCount} notes, ${summary.sdsPdfsCount} SDS PDFs, ${summary.preferencesCount} preference keys$tlcExportNote)."
                 )
             )
         } catch (e: Exception) {
@@ -250,11 +260,13 @@ class BackupRestoreManager(private val context: Context) {
                 ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
                     val canonicalStagingRoot = stagingDir.canonicalPath
+                    val canonicalStagingPrefix = canonicalStagingRoot.trimEnd(File.separatorChar) + File.separator
                     while (entry != null) {
                         val safeName = entry.name.replace('\\', '/').trimStart('/')
                         val targetFile = File(stagingDir, safeName)
                         // Zip-Slip security check
-                        if (!targetFile.canonicalPath.startsWith(canonicalStagingRoot)) {
+                        val canonicalTarget = targetFile.canonicalPath
+                        if (canonicalTarget != canonicalStagingRoot && !canonicalTarget.startsWith(canonicalStagingPrefix)) {
                             throw SecurityException("Invalid zip entry path detected: ${entry.name}")
                         }
                         if (entry.isDirectory) {
@@ -328,6 +340,13 @@ class BackupRestoreManager(private val context: Context) {
                 oldFilesDir = manifest.deviceFilesDirPath
             )
 
+            // 6. Restore TLC Analyzer data & images if present (legacy backups skip cleanly)
+            val tlcRestoreResult = TlcBackupArchiveHelper.restoreFromStagedBackup(
+                context = appContext,
+                stagingDir = stagingDir,
+                gson = gson
+            )
+
             // Refresh live repositories so UI reflects restored state immediately
             ThemePreferencesRepository.getInstance(appContext).reloadFromPreferences()
             runCatching {
@@ -348,11 +367,20 @@ class BackupRestoreManager(private val context: Context) {
                 webViewEntriesCount = restoredWebViewCount
             )
 
+            val tlcRestoreNote = if (
+                tlcRestoreResult.presentInBackup &&
+                (tlcRestoreResult.profilesRestored > 0 || tlcRestoreResult.platesRestored > 0)
+            ) {
+                ", and ${tlcRestoreResult.profilesRestored} TLC profiles"
+            } else {
+                ""
+            }
+
             onStatusChange(
                 BackupRestoreStatus.Success(
                     isRestore = true,
                     summary = finalSummary,
-                    message = "Backup restored successfully! Merged ${finalSummary.labNotesCount} Lab Notes, ${finalSummary.sdsPdfsCount} SDS PDFs, ${finalSummary.savedCalculationsCount} calculations, and ${finalSummary.preferencesCount} preference settings."
+                    message = "Backup restored successfully! Merged ${finalSummary.labNotesCount} Lab Notes, ${finalSummary.sdsPdfsCount} SDS PDFs, ${finalSummary.savedCalculationsCount} calculations, ${finalSummary.preferencesCount} preference settings$tlcRestoreNote."
                 )
             )
         } catch (e: Exception) {

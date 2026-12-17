@@ -1,6 +1,7 @@
 package com.example.ui.wellness.ergonomics
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class StretchExercise(
     val id: String,
@@ -16,7 +18,8 @@ data class StretchExercise(
     val targetMuscles: String,
     val defaultSeconds: Int = 30,
     val instructions: List<String>,
-    val ergonomicsCues: String
+    val ergonomicsCues: String,
+    val animationType: StretchAnimationType
 )
 
 data class ErgonomicRoutine(
@@ -44,7 +47,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Gently use opposite hand to pull thumb downward and backward.",
                     "Hold mild tension without forcing the joint; breathe deeply."
                 ),
-                ergonomicsCues = "Avoid tight multi-channel plunger gripping; relax thumb between liquid dispensing rounds."
+                ergonomicsCues = "Avoid tight multi-channel plunger gripping; relax thumb between liquid dispensing rounds.",
+                animationType = StretchAnimationType.THUMB_EXTENSION_PULL
             ),
             StretchExercise(
                 id = "prayer_stretch",
@@ -56,7 +60,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Slowly lower hands towards waist while keeping palms pressed together.",
                     "Hold at the point of gentle forearm stretch."
                 ),
-                ergonomicsCues = "Maintain neutral wrist alignment when aspirating; do not flex wrist past 15 degrees."
+                ergonomicsCues = "Maintain neutral wrist alignment when aspirating; do not flex wrist past 15 degrees.",
+                animationType = StretchAnimationType.PRAYER_WRIST_FLEXOR
             ),
             StretchExercise(
                 id = "extensor_press",
@@ -68,7 +73,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Bend wrist so fingers point towards the lab bench.",
                     "Use opposite hand to press gently on the back of hand."
                 ),
-                ergonomicsCues = "Keep elbows supported on armrests or lab bench edge during prolonged serial pipetting."
+                ergonomicsCues = "Keep elbows supported on armrests or lab bench edge during prolonged serial pipetting.",
+                animationType = StretchAnimationType.WRIST_EXTENSOR_PRESS
             ),
             StretchExercise(
                 id = "nerve_glide",
@@ -80,7 +86,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Open fingers straight up, extend wrist back gently.",
                     "Turn palm upward and tilt head slightly to opposite shoulder."
                 ),
-                ergonomicsCues = "Take a 30-second microbreak for every 20 minutes of continuous 96-well plate loading."
+                ergonomicsCues = "Take a 30-second microbreak for every 20 minutes of continuous 96-well plate loading.",
+                animationType = StretchAnimationType.MEDIAN_NERVE_GLIDE
             )
         )
     ),
@@ -100,7 +107,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Draw chin straight back towards neck as if making a double chin.",
                     "Hold for 3-5 seconds, release, and repeat smoothly."
                 ),
-                ergonomicsCues = "Adjust microscope eyepieces so you do not need to bend your neck forward more than 10 degrees."
+                ergonomicsCues = "Adjust microscope eyepieces so you do not need to bend your neck forward more than 10 degrees.",
+                animationType = StretchAnimationType.CERVICAL_CHIN_TUCK
             ),
             StretchExercise(
                 id = "ear_shoulder",
@@ -112,7 +120,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Keep left shoulder pinned down towards the floor.",
                     "Switch sides after 15 seconds."
                 ),
-                ergonomicsCues = "Bring the microscope closer to the bench edge so you don't lean your torso forward."
+                ergonomicsCues = "Bring the microscope closer to the bench edge so you don't lean your torso forward.",
+                animationType = StretchAnimationType.LATERAL_NECK_TILT
             ),
             StretchExercise(
                 id = "scap_squeeze",
@@ -124,7 +133,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Draw shoulder blades back and down towards your back pockets.",
                     "Open chest wide and hold for deep breaths."
                 ),
-                ergonomicsCues = "Pull lab stool closer to oculars; maintain lower back lumbar curve."
+                ergonomicsCues = "Pull lab stool closer to oculars; maintain lower back lumbar curve.",
+                animationType = StretchAnimationType.SCAPULAR_CHEST_OPENER
             ),
             StretchExercise(
                 id = "levator_anchor",
@@ -136,7 +146,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Place right hand lightly behind head to apply slight gentle downward overpressure.",
                     "Switch to left side after 15 seconds."
                 ),
-                ergonomicsCues = "Use eyepiece extension tubes if available to raise ocular viewing height."
+                ergonomicsCues = "Use eyepiece extension tubes if available to raise ocular viewing height.",
+                animationType = StretchAnimationType.LATERAL_NECK_TILT
             )
         )
     ),
@@ -156,7 +167,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Place hands firmly on lower back/hips for support.",
                     "Gently lean torso backward while exhaling, opening hips forward."
                 ),
-                ergonomicsCues = "Keep sash at proper certified working height; never rest bare forearms on sharp cabinet grilles."
+                ergonomicsCues = "Keep sash at proper certified working height; never rest bare forearms on sharp cabinet grilles.",
+                animationType = StretchAnimationType.LUMBAR_EXTENSION_ARCH
             ),
             StretchExercise(
                 id = "doorframe_open",
@@ -168,7 +180,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Step forward with the same leg until a stretch is felt across the chest.",
                     "Switch arms after 15 seconds."
                 ),
-                ergonomicsCues = "Position pipettes, reagent racks, and waste receptacles within 14 inches of primary reach."
+                ergonomicsCues = "Position pipettes, reagent racks, and waste receptacles within 14 inches of primary reach.",
+                animationType = StretchAnimationType.SCAPULAR_CHEST_OPENER
             ),
             StretchExercise(
                 id = "cross_body",
@@ -180,7 +193,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Use left forearm to hook and pull right arm closer to chest.",
                     "Switch arms after 15 seconds."
                 ),
-                ergonomicsCues = "Do not reach across the cabinet workspace; organize sample flow cleanly from clean to dirty."
+                ergonomicsCues = "Do not reach across the cabinet workspace; organize sample flow cleanly from clean to dirty.",
+                animationType = StretchAnimationType.CROSS_BODY_SHOULDER
             ),
             StretchExercise(
                 id = "cat_cow_bench",
@@ -192,7 +206,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Inhale, arch back, and look slightly up (Cow).",
                     "Exhale, round spine upward, and tuck pelvis (Cat)."
                 ),
-                ergonomicsCues = "Ensure lab chair height allows feet to rest flat on the floor or adjustable foot ring."
+                ergonomicsCues = "Ensure lab chair height allows feet to rest flat on the floor or adjustable foot ring.",
+                animationType = StretchAnimationType.SPINAL_CAT_COW_WAVE
             )
         )
     ),
@@ -212,7 +227,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Bend front knee forward while keeping back leg straight.",
                     "Switch legs after 15 seconds."
                 ),
-                ergonomicsCues = "Use a certified bevel-edge anti-fatigue mat when standing at fume hoods for >1 hour."
+                ergonomicsCues = "Use a certified bevel-edge anti-fatigue mat when standing at fume hoods for >1 hour.",
+                animationType = StretchAnimationType.CALF_STEP_STRETCH
             ),
             StretchExercise(
                 id = "quad_pull",
@@ -224,7 +240,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Grasp opposite ankle behind you and pull heel toward glutes.",
                     "Keep knees together and stand upright without arching lower back."
                 ),
-                ergonomicsCues = "Wear closed-toe, high-support ergonomic lab shoes with cushioned insoles."
+                ergonomicsCues = "Wear closed-toe, high-support ergonomic lab shoes with cushioned insoles.",
+                animationType = StretchAnimationType.STANDING_QUAD_PULL
             ),
             StretchExercise(
                 id = "toe_spreads",
@@ -236,7 +253,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Spread toes wide, then press big toe down while keeping other toes elevated.",
                     "Repeat rhythmic pulsing."
                 ),
-                ergonomicsCues = "Shift weight between feet frequently; consider an elevated foot rest rail."
+                ergonomicsCues = "Shift weight between feet frequently; consider an elevated foot rest rail.",
+                animationType = StretchAnimationType.PLANTAR_TOE_LIFT
             ),
             StretchExercise(
                 id = "ankle_circles",
@@ -248,7 +266,8 @@ val ERGONOMIC_ROUTINES = listOf(
                     "Point and flex foot vigorously 5 times to pump venous blood back up to heart.",
                     "Switch to left foot."
                 ),
-                ergonomicsCues = "Take short 2-minute walking laps around the lab corridor every hour to promote circulation."
+                ergonomicsCues = "Take short 2-minute walking laps around the lab corridor every hour to promote circulation.",
+                animationType = StretchAnimationType.ANKLE_MOBILITY_CIRCLES
             )
         )
     )
@@ -260,15 +279,32 @@ data class ErgonomicsUiState(
     val secondsRemaining: Int = 30,
     val isPlaying: Boolean = false,
     val isCompleted: Boolean = false,
-    val totalRoutinesCompleted: Int = 0
+    val totalRoutinesCompleted: Int = 0,
+    val reminderSettings: StretchReminderSettings = StretchReminderSettings()
 )
 
-class ErgonomicsCoachViewModel : ViewModel() {
+class ErgonomicsCoachViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private val storage = StretchReminderStorage(appContext)
 
     private val _uiState = MutableStateFlow(ErgonomicsUiState())
     val uiState: StateFlow<ErgonomicsUiState> = _uiState.asStateFlow()
 
     private var timerJob: Job? = null
+
+    init {
+        StretchReminderScheduler.ensureNotificationChannel(appContext)
+        val savedSettings = storage.loadReminderSettings()
+        val completedCount = storage.loadCompletedCount()
+        _uiState.update {
+            it.copy(
+                reminderSettings = savedSettings,
+                totalRoutinesCompleted = completedCount
+            )
+        }
+        StretchReminderScheduler.syncAllSchedules(appContext, savedSettings)
+    }
 
     fun selectRoutine(routine: ErgonomicRoutine) {
         pauseCoach()
@@ -305,7 +341,6 @@ class ErgonomicsCoachViewModel : ViewModel() {
                     val currentIdx = _uiState.value.currentExerciseIndex
                     val exercises = _uiState.value.currentRoutine.exercises
                     if (currentIdx + 1 < exercises.size) {
-                        // Move to next stretch
                         val nextIdx = currentIdx + 1
                         _uiState.update {
                             it.copy(
@@ -314,13 +349,14 @@ class ErgonomicsCoachViewModel : ViewModel() {
                             )
                         }
                     } else {
-                        // Completed routine
+                        val nextCompleted = _uiState.value.totalRoutinesCompleted + 1
+                        storage.saveCompletedCount(nextCompleted)
                         _uiState.update {
                             it.copy(
                                 isPlaying = false,
                                 isCompleted = true,
                                 secondsRemaining = 0,
-                                totalRoutinesCompleted = it.totalRoutinesCompleted + 1
+                                totalRoutinesCompleted = nextCompleted
                             )
                         }
                         break
@@ -378,6 +414,92 @@ class ErgonomicsCoachViewModel : ViewModel() {
                 isCompleted = false
             )
         }
+    }
+
+    // =========================================================================
+    // Stretch Break Reminders
+    // =========================================================================
+
+    fun togglePeriodicStretchAlert(enabled: Boolean) {
+        updateReminderSettings { it.copy(periodicEnabled = enabled) }
+    }
+
+    fun setStretchInterval(intervalMinutes: Int) {
+        updateReminderSettings { it.copy(intervalMinutes = intervalMinutes) }
+    }
+
+    fun setActiveStartTime(hour: Int, minute: Int) {
+        updateReminderSettings {
+            it.copy(
+                activeStartHour = hour.coerceIn(0, 23),
+                activeStartMinute = minute.coerceIn(0, 59)
+            )
+        }
+    }
+
+    fun setActiveEndTime(hour: Int, minute: Int) {
+        updateReminderSettings {
+            it.copy(
+                activeEndHour = hour.coerceIn(0, 23),
+                activeEndMinute = minute.coerceIn(0, 59)
+            )
+        }
+    }
+
+    fun setPeriodicRoutinePreference(routineId: String?) {
+        val valid = routineId?.takeIf { id -> ERGONOMIC_ROUTINES.any { it.id == id } }
+        updateReminderSettings { it.copy(preferredRoutineId = valid) }
+    }
+
+    fun addCustomReminder(
+        routineId: String,
+        hour: Int,
+        minute: Int,
+        note: String,
+        repeatDaily: Boolean
+    ) {
+        val safeRoutineId = routineId.takeIf { id -> ERGONOMIC_ROUTINES.any { it.id == id } }
+            ?: ERGONOMIC_ROUTINES.first().id
+        val reminder = CustomStretchReminder(
+            id = UUID.randomUUID().toString(),
+            routineId = safeRoutineId,
+            hour = hour.coerceIn(0, 23),
+            minute = minute.coerceIn(0, 59),
+            note = note.trim(),
+            repeatDaily = repeatDaily,
+            isEnabled = true
+        )
+        updateReminderSettings { settings ->
+            settings.copy(customReminders = settings.customReminders + reminder)
+        }
+    }
+
+    fun toggleCustomReminder(reminderId: String, enabled: Boolean) {
+        updateReminderSettings { settings ->
+            settings.copy(
+                customReminders = settings.customReminders.map { r ->
+                    if (r.id == reminderId) r.copy(isEnabled = enabled) else r
+                }
+            )
+        }
+    }
+
+    fun deleteCustomReminder(reminderId: String) {
+        StretchReminderScheduler.cancelCustomReminder(appContext, reminderId)
+        updateReminderSettings { settings ->
+            settings.copy(
+                customReminders = settings.customReminders.filterNot { it.id == reminderId }
+            )
+        }
+    }
+
+    private fun updateReminderSettings(
+        transform: (StretchReminderSettings) -> StretchReminderSettings
+    ) {
+        val updated = transform(_uiState.value.reminderSettings)
+        storage.saveReminderSettings(updated)
+        _uiState.update { it.copy(reminderSettings = updated) }
+        StretchReminderScheduler.syncAllSchedules(appContext, updated)
     }
 
     override fun onCleared() {

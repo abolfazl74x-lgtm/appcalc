@@ -12,889 +12,725 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+
+enum class LabFlowMode(val label: String) {
+    CAMPAIGN("Campaign"),
+    DAILY("Daily"),
+    RUSH("Rush 60s"),
+    ARCHITECT("Architect")
+}
+
+enum class LabFlowTool(val label: String, val pieceType: PieceType? = null) {
+    PIPE("Pipe", PieceType.STRAIGHT),
+    CORNER("Corner", PieceType.CORNER),
+    T_SPLIT("T-Split", PieceType.T_SPLIT),
+    BRIDGE("Bridge", PieceType.CROSS_BRIDGE),
+    HEATER("Heater", PieceType.HEATER),
+    CONDENSER("Condenser", PieceType.CONDENSER),
+    ERASER("Eraser", null),
+    ROTATE("Rotate", null),
+    // Architect-only placement tools
+    SOURCE("Source", PieceType.SOURCE),
+    TARGET_PRODUCT("Target (Pure)", PieceType.TARGET),
+    TARGET_RAW("Target (Raw)", PieceType.TARGET),
+    OBSTACLE("Obstacle", PieceType.BLOCKED)
+}
 
 data class LabFlowUiState(
-    val gameMode: LabGameMode = LabGameMode.SANDBOX,
-    val currentLevel: PuzzleLevel? = null,
-    val currentLevelId: String = "architect_sandbox",
-    val levelTitle: String = "LabFlow: Apparatus Architect",
-    val levelSubtitle: String = "Connect HeatFlask [4,0] to Receiver [4,4]",
-    val targetExplanation: String = "Tap glassware from the palette, then tap empty grid slots to place it. Tap placed glassware to rotate 90° clockwise. Once connected, tap 'Start Flow' to test!",
-    val rows: Int = 5,
-    val cols: Int = 5,
-    val grid: List<List<GridTile>> = emptyList(),
-    // Core 5x5 Architect models
-    val architectGrid: List<List<GridCell>> = emptyList(),
-    val selectedPaletteItem: ApparatusType? = ApparatusType.Pipe,
-    val gameStatus: GameStatus = GameStatus.IDLE,
-    val failureType: FailureType = FailureType.NONE,
-    val leakTilePos: Pair<Int, Int>? = null,
-    val leakReason: String = "",
-    val pathType: PathType = PathType.STANDARD,
-    val purityBonus: Int = 0,
-    val speedBonus: Int = 0,
-    val totalScore: Int = 1000,
-    val yieldPercent: Double = 95.0,
-    val purityPercent: Double = 98.0,
-    val starsEarned: Int = 0,
-    val rotationCount: Int = 0,
-    val elapsedSeconds: Int = 0,
-    val streakCount: Int = 0,
-    val lastCompletedDate: String = "",
-    val isDailyCompletedToday: Boolean = false,
-    val moleculeOfTheDay: MoleculeTrivia? = null,
-    val isAudioEnabled: Boolean = true,
-    val selectedLevelIndex: Int = 1, // 1..6 for Campaign, 0 for Daily
-    val levelStars: Map<String, Int> = emptyMap(),
-    val levelHighScores: Map<String, Int> = emptyMap(),
-    val showPortAlignmentHints: Boolean = false,
-    val hintHighlightedTile: Pair<Int, Int>? = null,
-    val hintMessage: String? = null,
-    // Lab Rush Mode state
-    val rushRemainingSeconds: Int = 60,
+    val mode: LabFlowMode = LabFlowMode.CAMPAIGN,
+    val levelNumber: Int = 1,
+    val levelTitle: String = "First Transfer",
+    val levelSubtitle: String = "Route raw solvent cleanly with zero leaks",
+    val requiresCondenser: Boolean = false,
+    val parMoves: Int = 6,
+    val grid: List<List<Tile>> = emptyList(),
+    val availablePieces: List<PieceType> = listOf(PieceType.STRAIGHT, PieceType.CORNER),
+    val selectedTool: LabFlowTool = LabFlowTool.PIPE,
+    val moveCount: Int = 0,
+    val hintsUsed: Int = 0,
+    val lastHintedCell: Pair<Int, Int>? = null,
+    val isFlowing: Boolean = false,
+    val flowAnimationStep: Int = 0,
+    val maxAnimationStep: Int = 0,
+    val simulationResult: FlowSimulationResult? = null,
+    val statusMessage: String = "Select glassware below and tap bench cells to route flow.",
+    val soundEnabled: Boolean = true,
+    // Persistent Progress
+    val highestUnlockedLevel: Int = 1,
+    val completedLevels: Set<Int> = emptySet(),
+    val dailyCompletedToday: Boolean = false,
+    val dailyStreak: Int = 0,
+    // Rush Mode
+    val rushSecondsRemaining: Int = 60,
     val rushScore: Int = 0,
-    val rushRoundsCleared: Int = 0,
-    val isRushActive: Boolean = false,
-    val rushGameOver: Boolean = false,
-    // Free Sandbox Mode state
-    val sandboxSelectedTileType: TileType = TileType.STRAIGHT_PIPE,
-    // Handbook Dialog
-    val showHandbookDialog: Boolean = false,
-    val handbookTab: Int = 0
+    val rushStreak: Int = 0,
+    val rushHighScore: Int = 0,
+    val rushFinished: Boolean = false,
+    val lastSolvedPoints: Int = 0
 )
 
 class LabFlowViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val prefs = application.getSharedPreferences("lab_flow_prefs", Context.MODE_PRIVATE)
+    private val prefs = application.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val audio = LabFlowAudioSynthesizer()
 
     private val _uiState = MutableStateFlow(LabFlowUiState())
     val uiState: StateFlow<LabFlowUiState> = _uiState.asStateFlow()
 
-    private var timerJob: Job? = null
-    private var flowJob: Job? = null
-    private var rushCountdownJob: Job? = null
+    private var currentSolutionGrid: List<List<Tile>>? = null
+    private var flowAnimationJob: Job? = null
+    private var rushTimerJob: Job? = null
 
     init {
-        loadPersistedStats()
-        // Default to Apparatus Architect 5x5 mode for immediate gameplay
-        loadSandbox()
-    }
-
-    private fun getTodayDateString(): String {
-        return try {
-            LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-        } catch (_: Exception) {
-            "2026-09-21"
-        }
-    }
-
-    private fun loadPersistedStats() {
-        val streak = prefs.getInt("lab_flow_streak", 0)
-        val lastDate = prefs.getString("lab_flow_last_date", "") ?: ""
-        val today = getTodayDateString()
-        val isCompletedToday = lastDate == today
-        val molecule = LabFlowEngine.getMoleculeForDate(today)
-
-        // Load star ratings & highscores for all levels
-        val starsMap = mutableMapOf<String, Int>()
-        val highScoresMap = mutableMapOf<String, Int>()
-        for (i in 1..6) {
-            val lvlId = "lvl_$i"
-            starsMap[lvlId] = prefs.getInt("stars_$lvlId", 0)
-            highScoresMap[lvlId] = prefs.getInt("highscore_$lvlId", 0)
-        }
-        starsMap["daily"] = prefs.getInt("stars_daily", 0)
+        val sound = prefs.getBoolean(KEY_SOUND_ENABLED, true)
+        val unlocked = prefs.getInt(KEY_HIGHEST_UNLOCKED, 1).coerceIn(1, LabFlowLevels.campaignLevels.size)
+        val completed = prefs.getStringSet(KEY_COMPLETED_LEVELS, emptySet())
+            ?.mapNotNull { it.toIntOrNull() }
+            ?.toSet()
+            ?: emptySet()
+        val rushBest = prefs.getInt(KEY_RUSH_HIGH_SCORE, 0)
+        val today = LocalDate.now().toString()
+        val lastDaily = prefs.getString(KEY_LAST_DAILY_DATE, "") ?: ""
+        val streak = computeActiveStreak(
+            savedStreak = prefs.getInt(KEY_DAILY_STREAK, 0),
+            lastDate = lastDaily,
+            today = today
+        )
 
         _uiState.update {
             it.copy(
-                streakCount = streak,
-                lastCompletedDate = lastDate,
-                isDailyCompletedToday = isCompletedToday,
-                moleculeOfTheDay = molecule,
-                levelStars = starsMap,
-                levelHighScores = highScoresMap
+                soundEnabled = sound,
+                highestUnlockedLevel = unlocked,
+                completedLevels = completed,
+                dailyCompletedToday = (lastDaily == today),
+                dailyStreak = streak,
+                rushHighScore = rushBest
             )
         }
+        loadCampaignLevel(1)
     }
 
-    fun setGameMode(mode: LabGameMode) {
-        if (_uiState.value.gameMode == mode) return
-        resetApparatusState()
-        _uiState.update { it.copy(gameMode = mode, hintHighlightedTile = null, hintMessage = null) }
+    // =========================================================================
+    // Mode & Level Switching
+    // =========================================================================
 
+    fun switchMode(mode: LabFlowMode) {
+        stopBackgroundJobs()
         when (mode) {
-            LabGameMode.CAMPAIGN -> loadLevel(1)
-            LabGameMode.DAILY -> loadDailyChallenge()
-            LabGameMode.LAB_RUSH -> startLabRush()
-            LabGameMode.SANDBOX -> loadSandbox()
+            LabFlowMode.CAMPAIGN -> loadCampaignLevel(_uiState.value.levelNumber)
+            LabFlowMode.DAILY -> loadDailyChallenge()
+            LabFlowMode.RUSH -> startRushMode()
+            LabFlowMode.ARCHITECT -> loadArchitectMode()
         }
     }
 
-    fun loadDailyChallenge() {
-        resetApparatusState()
-        val today = getTodayDateString()
-        val puzzle = LabFlowEngine.generateDailyPuzzle(today)
-        val molecule = LabFlowEngine.getMoleculeForDate(today)
-
-        val grid2D = List(puzzle.rows) { r ->
-            List(puzzle.cols) { c ->
-                puzzle.tiles.find { it.row == r && it.col == c }
-                    ?: GridTile("${r}_$c", r, c, TileType.EMPTY)
-            }
-        }
-
+    fun loadCampaignLevel(levelNumber: Int) {
+        stopBackgroundJobs()
+        val clamped = levelNumber.coerceIn(1, LabFlowLevels.campaignLevels.size)
+        val level = LabFlowLevels.getCampaignLevel(clamped)
+        currentSolutionGrid = level.solutionGrid
         _uiState.update {
             it.copy(
-                gameMode = LabGameMode.DAILY,
-                currentLevel = puzzle,
-                currentLevelId = puzzle.id,
-                levelTitle = puzzle.title,
-                levelSubtitle = puzzle.subtitle,
-                targetExplanation = puzzle.targetExplanation,
-                rows = puzzle.rows,
-                cols = puzzle.cols,
-                grid = grid2D,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = "",
-                rotationCount = 0,
-                elapsedSeconds = 0,
-                moleculeOfTheDay = molecule,
-                selectedLevelIndex = 0,
-                hintHighlightedTile = null,
-                hintMessage = null
+                mode = LabFlowMode.CAMPAIGN,
+                levelNumber = level.levelNumber,
+                levelTitle = level.title,
+                levelSubtitle = level.subtitle,
+                requiresCondenser = level.requiresCondenser,
+                parMoves = level.parMoves,
+                grid = level.initialGrid,
+                availablePieces = level.availablePieces,
+                selectedTool = defaultToolForPieces(level.availablePieces),
+                moveCount = 0,
+                hintsUsed = 0,
+                lastHintedCell = null,
+                isFlowing = false,
+                flowAnimationStep = 0,
+                maxAnimationStep = 0,
+                simulationResult = null,
+                statusMessage = "Build a leak-free glassware route to the target flask.",
+                rushFinished = false,
+                lastSolvedPoints = 0
             )
         }
-        startTimer()
     }
 
-    fun loadLevel(levelIndex: Int) {
-        if (levelIndex == 0) {
-            loadDailyChallenge()
-            return
-        }
-        resetApparatusState()
-        val levels = LabFlowEngine.getBuiltInLevels()
-        val lvl = levels.getOrElse(levelIndex - 1) { levels.first() }
+    fun loadNextCampaignLevel() {
+        val next = (_uiState.value.levelNumber + 1).coerceAtMost(LabFlowLevels.campaignLevels.size)
+        loadCampaignLevel(next)
+    }
 
-        val grid2D = List(lvl.rows) { r ->
-            List(lvl.cols) { c ->
-                lvl.tiles.find { it.row == r && it.col == c }
-                    ?: GridTile("${r}_$c", r, c, TileType.EMPTY)
-            }
-        }
-
+    fun loadDailyChallenge(date: LocalDate = LocalDate.now()) {
+        stopBackgroundJobs()
+        val level = LabFlowLevels.generateDailyLevel(date)
+        currentSolutionGrid = level.solutionGrid
         _uiState.update {
             it.copy(
-                gameMode = LabGameMode.CAMPAIGN,
-                currentLevel = lvl,
-                currentLevelId = lvl.id,
-                levelTitle = lvl.title,
-                levelSubtitle = lvl.subtitle,
-                targetExplanation = lvl.targetExplanation,
-                rows = lvl.rows,
-                cols = lvl.cols,
-                grid = grid2D,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = "",
-                rotationCount = 0,
-                elapsedSeconds = 0,
-                selectedLevelIndex = levelIndex,
-                hintHighlightedTile = null,
-                hintMessage = null
+                mode = LabFlowMode.DAILY,
+                levelNumber = 0,
+                levelTitle = level.title,
+                levelSubtitle = level.subtitle,
+                requiresCondenser = level.requiresCondenser,
+                parMoves = level.parMoves,
+                grid = level.initialGrid,
+                availablePieces = level.availablePieces,
+                selectedTool = defaultToolForPieces(level.availablePieces),
+                moveCount = 0,
+                hintsUsed = 0,
+                lastHintedCell = null,
+                isFlowing = false,
+                flowAnimationStep = 0,
+                maxAnimationStep = 0,
+                simulationResult = null,
+                statusMessage = "Solve today's seeded synthesis puzzle!",
+                rushFinished = false,
+                lastSolvedPoints = 0
             )
         }
-        startTimer()
     }
 
-    fun loadNextLevel() {
-        val nextIdx = _uiState.value.selectedLevelIndex + 1
-        if (nextIdx <= 6) {
-            loadLevel(nextIdx)
-        } else {
-            loadLevel(1)
-        }
-    }
-
-    fun startLabRush() {
-        resetApparatusState()
-        val puzzle = LabFlowEngine.generateRushPuzzle(1)
-        val grid2D = List(puzzle.rows) { r ->
-            List(puzzle.cols) { c ->
-                puzzle.tiles.find { it.row == r && it.col == c }
-                    ?: GridTile("${r}_$c", r, c, TileType.EMPTY)
-            }
-        }
-
+    fun startRushMode(seedOffset: Long = System.nanoTime()) {
+        stopBackgroundJobs()
+        val firstLevel = LabFlowLevels.generateRushLevel(round = 1, seedOffset = seedOffset)
+        currentSolutionGrid = firstLevel.solutionGrid
         _uiState.update {
             it.copy(
-                gameMode = LabGameMode.LAB_RUSH,
-                currentLevel = puzzle,
-                currentLevelId = puzzle.id,
-                levelTitle = puzzle.title,
-                levelSubtitle = puzzle.subtitle,
-                targetExplanation = puzzle.targetExplanation,
-                rows = puzzle.rows,
-                cols = puzzle.cols,
-                grid = grid2D,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = "",
-                rotationCount = 0,
-                elapsedSeconds = 0,
-                rushRemainingSeconds = 60,
+                mode = LabFlowMode.RUSH,
+                levelNumber = 1,
+                levelTitle = firstLevel.title,
+                levelSubtitle = firstLevel.subtitle,
+                requiresCondenser = firstLevel.requiresCondenser,
+                parMoves = firstLevel.parMoves,
+                grid = firstLevel.initialGrid,
+                availablePieces = firstLevel.availablePieces,
+                selectedTool = defaultToolForPieces(firstLevel.availablePieces),
+                moveCount = 0,
+                hintsUsed = 0,
+                lastHintedCell = null,
+                isFlowing = false,
+                flowAnimationStep = 0,
+                maxAnimationStep = 0,
+                simulationResult = null,
+                rushSecondsRemaining = 60,
                 rushScore = 0,
-                rushRoundsCleared = 0,
-                isRushActive = true,
-                rushGameOver = false,
-                hintHighlightedTile = null,
-                hintMessage = null
+                rushStreak = 0,
+                rushFinished = false,
+                lastSolvedPoints = 0,
+                statusMessage = "60s Rush started — solve puzzles back-to-back!"
             )
         }
 
-        rushCountdownJob?.cancel()
-        rushCountdownJob = viewModelScope.launch {
-            while (_uiState.value.rushRemainingSeconds > 0) {
-                delay(1000)
-                _uiState.update {
-                    val remaining = it.rushRemainingSeconds - 1
-                    if (remaining <= 0) {
-                        it.copy(rushRemainingSeconds = 0, rushGameOver = true, isRushActive = false)
-                    } else {
-                        it.copy(rushRemainingSeconds = remaining)
+        startRushCountdown()
+    }
+
+    private fun startRushCountdown() {
+        rushTimerJob?.cancel()
+        rushTimerJob = viewModelScope.launch {
+            while (_uiState.value.rushSecondsRemaining > 0 && _uiState.value.mode == LabFlowMode.RUSH) {
+                delay(1000L)
+                val nextSec = _uiState.value.rushSecondsRemaining - 1
+                if (nextSec <= 0) {
+                    val finalScore = _uiState.value.rushScore
+                    val best = maxOf(_uiState.value.rushHighScore, finalScore)
+                    prefs.edit().putInt(KEY_RUSH_HIGH_SCORE, best).apply()
+                    _uiState.update {
+                        it.copy(
+                            rushSecondsRemaining = 0,
+                            rushFinished = true,
+                            rushHighScore = best,
+                            statusMessage = "Time's up! Final Rush score: $finalScore"
+                        )
                     }
+                    break
+                } else {
+                    _uiState.update { it.copy(rushSecondsRemaining = nextSec) }
                 }
             }
         }
     }
 
-    fun createDefaultArchitectGrid(): List<List<GridCell>> {
-        return List(5) { r ->
-            List(5) { c ->
-                when {
-                    r == 4 && c == 0 -> GridCell(4, 0, ApparatusType.HeatFlask, rotationDegrees = 0, isFixed = true)
-                    r == 4 && c == 4 -> GridCell(4, 4, ApparatusType.Receiver, rotationDegrees = 0, isFixed = true)
-                    else -> GridCell(r, c, null, rotationDegrees = 0)
-                }
-            }
-        }
-    }
-
-    private fun loadSandbox() {
-        resetApparatusState()
-        val archGrid = createDefaultArchitectGrid()
-        val grid2D = archGrid.map { row -> row.map { it.toGridTile() } }
-
+    fun loadArchitectMode() {
+        stopBackgroundJobs()
+        currentSolutionGrid = null
+        val starter = LabFlowLevels.createArchitectStarterGrid()
         _uiState.update {
             it.copy(
-                gameMode = LabGameMode.SANDBOX,
-                currentLevel = null,
-                currentLevelId = "architect_sandbox",
-                levelTitle = "LabFlow: Apparatus Architect",
-                levelSubtitle = "Connect HeatFlask [4,0] to Receiver [4,4]",
-                targetExplanation = "Tap glassware from the palette, then tap empty grid slots to place it. Tap placed glassware to rotate 90° clockwise. Once connected, tap 'Start Flow' to test!",
-                rows = 5,
-                cols = 5,
-                grid = grid2D,
-                architectGrid = archGrid,
-                selectedPaletteItem = it.selectedPaletteItem ?: ApparatusType.Pipe,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = "",
-                rotationCount = 0,
-                elapsedSeconds = 0,
-                hintHighlightedTile = null,
-                hintMessage = null
+                mode = LabFlowMode.ARCHITECT,
+                levelNumber = 0,
+                levelTitle = "Architect Bench",
+                levelSubtitle = "Free-build 5×5 apparatus sandbox with live flow testing",
+                requiresCondenser = false,
+                parMoves = 0,
+                grid = starter,
+                availablePieces = listOf(
+                    PieceType.STRAIGHT,
+                    PieceType.CORNER,
+                    PieceType.T_SPLIT,
+                    PieceType.CROSS_BRIDGE,
+                    PieceType.HEATER,
+                    PieceType.CONDENSER
+                ),
+                selectedTool = LabFlowTool.PIPE,
+                moveCount = 0,
+                hintsUsed = 0,
+                lastHintedCell = null,
+                isFlowing = false,
+                flowAnimationStep = 0,
+                maxAnimationStep = 0,
+                simulationResult = null,
+                statusMessage = "Place sources, targets, obstacles & glassware freely.",
+                rushFinished = false,
+                lastSolvedPoints = 0
             )
         }
     }
 
-    fun selectPaletteItem(apparatus: ApparatusType) {
-        _uiState.update {
-            it.copy(
-                selectedPaletteItem = apparatus,
-                sandboxSelectedTileType = apparatus.toTileType()
-            )
-        }
+    // =========================================================================
+    // Bench Editing + Auto-Drain
+    // =========================================================================
+
+    fun selectTool(tool: LabFlowTool) {
+        _uiState.update { it.copy(selectedTool = tool) }
     }
 
-    fun setSandboxTileType(type: TileType) {
-        val app = ApparatusType.fromTileType(type)
-        _uiState.update {
-            it.copy(
-                sandboxSelectedTileType = type,
-                selectedPaletteItem = app ?: it.selectedPaletteItem
-            )
-        }
-    }
-
-    fun clearSandbox() {
-        resetArchitectGrid()
-    }
-
-    fun resetArchitectGrid() {
-        flowJob?.cancel()
-        val archGrid = createDefaultArchitectGrid()
-        val grid2D = archGrid.map { row -> row.map { it.toGridTile() } }
-        _uiState.update {
-            it.copy(
-                architectGrid = archGrid,
-                grid = grid2D,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = "",
-                rotationCount = 0
-            )
-        }
-    }
-
-    fun onArchitectCellClick(x: Int, y: Int) {
-        if (_uiState.value.gameStatus == GameStatus.FLOWING) return
-
+    fun onTileTapped(row: Int, col: Int) {
         val state = _uiState.value
-        val currentArch = state.architectGrid
-        if (currentArch.isEmpty() || x !in currentArch.indices || y !in currentArch[0].indices) {
+        if (state.mode == LabFlowMode.RUSH && state.rushFinished) return
+        if (row !in state.grid.indices || col !in (state.grid.firstOrNull()?.indices ?: IntRange.EMPTY)) return
+
+        // Auto-Drain: clear any active simulation immediately before applying the edit
+        val hadActiveFlow = state.isFlowing || state.simulationResult != null
+        if (hadActiveFlow) {
+            clearFlowStateInternal()
+        }
+
+        val currentTile = _uiState.value.grid[row][col]
+        if (currentTile.isFixed && state.mode != LabFlowMode.ARCHITECT) {
+            _uiState.update { it.copy(statusMessage = "Fixed bench fixture cannot be moved.") }
             return
         }
 
-        val cell = currentArch[x][y]
-        val paletteItem = state.selectedPaletteItem
+        val tool = state.selectedTool
+        val updatedTile: Tile? = when (tool) {
+            LabFlowTool.ERASER -> {
+                if (currentTile.type == PieceType.EMPTY) null
+                else Tile(row = row, col = col, type = PieceType.EMPTY, isFixed = false)
+            }
+            LabFlowTool.ROTATE -> {
+                if (currentTile.type == PieceType.EMPTY || currentTile.type == PieceType.BLOCKED) null
+                else currentTile.copy(rotation = (currentTile.normalizedRotation + 1) % 4)
+            }
+            LabFlowTool.SOURCE -> {
+                if (state.mode != LabFlowMode.ARCHITECT) null
+                else if (currentTile.type == PieceType.EMPTY) {
+                    Tile(row = row, col = col, type = PieceType.SOURCE, rotation = 1, isFixed = false)
+                } else if (currentTile.type != PieceType.BLOCKED) {
+                    currentTile.copy(rotation = (currentTile.normalizedRotation + 1) % 4)
+                } else null
+            }
+            LabFlowTool.TARGET_PRODUCT -> {
+                if (state.mode != LabFlowMode.ARCHITECT) null
+                else if (currentTile.type == PieceType.EMPTY) {
+                    Tile(
+                        row = row,
+                        col = col,
+                        type = PieceType.TARGET,
+                        rotation = 3,
+                        isFixed = false,
+                        requiredFluid = FluidState.PRODUCT
+                    )
+                } else if (currentTile.type != PieceType.BLOCKED) {
+                    currentTile.copy(rotation = (currentTile.normalizedRotation + 1) % 4)
+                } else null
+            }
+            LabFlowTool.TARGET_RAW -> {
+                if (state.mode != LabFlowMode.ARCHITECT) null
+                else if (currentTile.type == PieceType.EMPTY) {
+                    Tile(
+                        row = row,
+                        col = col,
+                        type = PieceType.TARGET,
+                        rotation = 3,
+                        isFixed = false,
+                        requiredFluid = FluidState.RAW_REACTANT
+                    )
+                } else if (currentTile.type != PieceType.BLOCKED) {
+                    currentTile.copy(rotation = (currentTile.normalizedRotation + 1) % 4)
+                } else null
+            }
+            LabFlowTool.OBSTACLE -> {
+                if (state.mode != LabFlowMode.ARCHITECT) null
+                else if (currentTile.type == PieceType.BLOCKED) {
+                    Tile(row = row, col = col, type = PieceType.EMPTY, isFixed = false)
+                } else if (currentTile.type == PieceType.EMPTY) {
+                    Tile(row = row, col = col, type = PieceType.BLOCKED, isFixed = false)
+                } else {
+                    currentTile.copy(rotation = (currentTile.normalizedRotation + 1) % 4)
+                }
+            }
+            else -> {
+                val pieceType = tool.pieceType ?: return
+                if (currentTile.type == PieceType.EMPTY) {
+                    Tile(row = row, col = col, type = pieceType, rotation = 0, isFixed = false)
+                } else if (currentTile.type != PieceType.BLOCKED) {
+                    // Tapping any non-fixed occupied cell rotates it 90 degrees CW
+                    currentTile.copy(rotation = (currentTile.normalizedRotation + 1) % 4)
+                } else null
+            }
+        }
 
-        if (state.isAudioEnabled) {
+        if (updatedTile == null) return
+
+        val nextGrid = _uiState.value.grid.mapIndexed { r, rowList ->
+            if (r == row) rowList.mapIndexed { c, t -> if (c == col) updatedTile else t } else rowList
+        }
+
+        if (_uiState.value.soundEnabled) {
             audio.playClampSnap()
         }
 
-        val updatedArch: List<List<GridCell>>
-
-        if (cell.apparatus == null) {
-            // Tap on Empty Cell -> place selected apparatus with 0 degree rotation
-            if (paletteItem == null) return
-            updatedArch = currentArch.mapIndexed { r, rowList ->
-                rowList.mapIndexed { c, item ->
-                    if (r == x && c == y) {
-                        item.copy(apparatus = paletteItem, rotationDegrees = 0, hasFluid = false, isLeak = false)
-                    } else {
-                        item.copy(hasFluid = false, isLeak = false)
-                    }
-                }
-            }
-        } else {
-            // Tap on Occupied Cell -> rotate by adding 90 degrees to rotationDegrees
-            updatedArch = currentArch.mapIndexed { r, rowList ->
-                rowList.mapIndexed { c, item ->
-                    if (r == x && c == y) {
-                        item.rotate90().copy(hasFluid = false, isLeak = false)
-                    } else {
-                        item.copy(hasFluid = false, isLeak = false)
-                    }
-                }
-            }
-        }
-
-        val grid2D = updatedArch.map { row -> row.map { it.toGridTile() } }
-
         _uiState.update {
             it.copy(
-                architectGrid = updatedArch,
-                grid = grid2D,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = "",
-                rotationCount = it.rotationCount + 1
+                grid = nextGrid,
+                moveCount = it.moveCount + 1,
+                lastHintedCell = null,
+                statusMessage = "${updatedTile.type.displayName} updated — tap Start Flow when ready."
             )
         }
     }
 
-    fun onTileClick(row: Int, col: Int) {
-        if (_uiState.value.gameStatus == GameStatus.FLOWING) return
+    fun onTileLongPressed(row: Int, col: Int) {
+        val state = _uiState.value
+        if (state.mode == LabFlowMode.RUSH && state.rushFinished) return
+        if (row !in state.grid.indices || col !in (state.grid.firstOrNull()?.indices ?: IntRange.EMPTY)) return
 
-        if (_uiState.value.gameMode == LabGameMode.SANDBOX || _uiState.value.architectGrid.isNotEmpty()) {
-            onArchitectCellClick(row, col)
-            return
+        if (state.isFlowing || state.simulationResult != null) {
+            clearFlowStateInternal()
         }
 
-        val state = _uiState.value
-        val currentGrid = state.grid
-        val tile = currentGrid.getOrNull(row)?.getOrNull(col) ?: return
+        val currentTile = _uiState.value.grid[row][col]
+        if (currentTile.isFixed && state.mode != LabFlowMode.ARCHITECT) return
+        if (currentTile.type == PieceType.EMPTY) return
 
-        if (tile.locked || tile.type == TileType.EMPTY) return
+        val cleared = Tile(row = row, col = col, type = PieceType.EMPTY, isFixed = false)
+        val nextGrid = _uiState.value.grid.mapIndexed { r, rowList ->
+            if (r == row) rowList.mapIndexed { c, t -> if (c == col) cleared else t } else rowList
+        }
 
-        // Audio snap
-        if (state.isAudioEnabled) {
+        if (_uiState.value.soundEnabled) {
             audio.playClampSnap()
         }
 
-        // Rotate tile 90 degrees clockwise and reset fluid states
-        val updatedGrid = currentGrid.mapIndexed { r, rowList ->
-            rowList.mapIndexed { c, item ->
-                if (r == row && c == col) {
-                    item.rotatedClockwise().copy(
-                        state = item.state.copy(hasFluid = false)
-                    )
-                } else {
-                    item.copy(state = item.state.copy(hasFluid = false))
-                }
-            }
-        }
-
-        // Clear hint highlight if user rotated the hinted tile
-        val clearHint = state.hintHighlightedTile == Pair(row, col)
-
         _uiState.update {
             it.copy(
-                grid = updatedGrid,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = "",
-                rotationCount = it.rotationCount + 1,
-                hintHighlightedTile = if (clearHint) null else it.hintHighlightedTile,
-                hintMessage = if (clearHint) null else it.hintMessage
+                grid = nextGrid,
+                moveCount = it.moveCount + 1,
+                lastHintedCell = null,
+                statusMessage = "Removed ${currentTile.type.displayName}."
             )
         }
     }
 
-    fun togglePortAlignmentHints() {
-        _uiState.update { it.copy(showPortAlignmentHints = !it.showPortAlignmentHints) }
-    }
-
-    fun provideHint() {
+    fun clearBench() {
+        clearFlowStateInternal()
         val state = _uiState.value
-        val level = state.currentLevel
-        if (level == null) {
-            _uiState.update { it.copy(hintMessage = "Sandbox mode: Connect glassware from flask to receiver.") }
-            return
-        }
-
-        val hintPos = LabFlowEngine.findHintTile(state.grid, level)
-        if (hintPos != null) {
-            val tile = state.grid[hintPos.first][hintPos.second]
-            _uiState.update {
-                it.copy(
-                    hintHighlightedTile = hintPos,
-                    hintMessage = "Hint: Rotate ${tile.type.displayName} at (${hintPos.first}, ${hintPos.second}) to connect the stream!"
-                )
-            }
+        val clearedGrid = if (state.mode == LabFlowMode.ARCHITECT) {
+            LabFlowLevels.createArchitectStarterGrid()
         } else {
-            _uiState.update {
-                it.copy(
-                    hintHighlightedTile = null,
-                    hintMessage = "All fittings are aligned! Tap 'Start Flow' to synthesize."
-                )
-            }
-        }
-    }
-
-    fun openHandbook(tab: Int = 0) {
-        _uiState.update { it.copy(showHandbookDialog = true, handbookTab = tab) }
-    }
-
-    fun closeHandbook() {
-        _uiState.update { it.copy(showHandbookDialog = false) }
-    }
-
-    fun startArchitectFlow() {
-        val state = _uiState.value
-        if (state.gameStatus == GameStatus.FLOWING) return
-
-        flowJob?.cancel()
-        _uiState.update { it.copy(gameStatus = GameStatus.FLOWING, leakTilePos = null, leakReason = "") }
-
-        flowJob = viewModelScope.launch {
-            val grid = _uiState.value.architectGrid
-            val result = LabFlowEngine.validateArchitectFlow(grid)
-
-            // Progressively animate fluid along connected path
-            for (stepIndex in result.connectedPath.indices) {
-                val pos = result.connectedPath[stepIndex]
-                val prevPos = if (stepIndex > 0) result.connectedPath[stepIndex - 1] else null
-                val nextPos = if (stepIndex < result.connectedPath.size - 1) result.connectedPath[stepIndex + 1] else null
-
-                val entryDir = if (prevPos != null) {
-                    when {
-                        pos.first > prevPos.first -> Direction.UP
-                        pos.first < prevPos.first -> Direction.DOWN
-                        pos.second > prevPos.second -> Direction.LEFT
-                        else -> Direction.RIGHT
-                    }
-                } else null
-
-                val exitDir = if (nextPos != null) {
-                    when {
-                        nextPos.first > pos.first -> Direction.DOWN
-                        nextPos.first < pos.first -> Direction.UP
-                        nextPos.second > pos.second -> Direction.RIGHT
-                        else -> Direction.LEFT
-                    }
-                } else null
-
-                if (_uiState.value.isAudioEnabled) {
-                    audio.playLiquidDrip()
+            state.grid.map { row ->
+                row.map { tile ->
+                    if (tile.isFixed) tile else Tile(row = tile.row, col = tile.col, type = PieceType.EMPTY, isFixed = false)
                 }
-
-                _uiState.update { current ->
-                    val newArch = current.architectGrid.mapIndexed { r, rowList ->
-                        rowList.mapIndexed { c, cell ->
-                            if (r == pos.first && c == pos.second) {
-                                cell.copy(hasFluid = true, isLeak = false)
-                            } else cell
-                        }
-                    }
-                    val newTiles = current.grid.mapIndexed { r, rowList ->
-                        rowList.mapIndexed { c, tile ->
-                            if (r == pos.first && c == pos.second) {
-                                tile.copy(
-                                    state = tile.state.copy(
-                                        hasFluid = true,
-                                        entryDirection = entryDir,
-                                        exitDirection = exitDir
-                                    )
-                                )
-                            } else tile
-                        }
-                    }
-                    current.copy(architectGrid = newArch, grid = newTiles)
-                }
-                delay(220)
-            }
-
-            if (result.isSuccess) {
-                if (_uiState.value.isAudioEnabled) {
-                    audio.playSuccessChime()
-                }
-                _uiState.update {
-                    it.copy(
-                        gameStatus = GameStatus.SUCCESS,
-                        failureType = FailureType.NONE,
-                        totalScore = result.totalScore,
-                        yieldPercent = result.yieldPercent,
-                        starsEarned = result.starsEarned,
-                        leakTilePos = null,
-                        leakReason = ""
-                    )
-                }
-            } else {
-                if (_uiState.value.isAudioEnabled) {
-                    audio.playLeakWarning()
-                }
-                val leakPos = result.leakTilePos
-                _uiState.update { current ->
-                    val newArch = current.architectGrid.mapIndexed { r, rowList ->
-                        rowList.mapIndexed { c, cell ->
-                            if (leakPos != null && r == leakPos.first && c == leakPos.second) {
-                                cell.copy(isLeak = true)
-                            } else cell
-                        }
-                    }
-                    current.copy(
-                        architectGrid = newArch,
-                        gameStatus = GameStatus.LEAK_DETECTED,
-                        leakTilePos = leakPos,
-                        leakReason = result.leakReason
-                    )
-                }
-            }
-        }
-    }
-
-    fun drainArchitectFlow() {
-        flowJob?.cancel()
-        val clearedArch = _uiState.value.architectGrid.map { rowList ->
-            rowList.map { it.copy(hasFluid = false, isLeak = false) }
-        }
-        val clearedTiles = _uiState.value.grid.map { rowList ->
-            rowList.map { it.copy(state = it.state.copy(hasFluid = false)) }
-        }
-        _uiState.update {
-            it.copy(
-                architectGrid = clearedArch,
-                grid = clearedTiles,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = ""
-            )
-        }
-    }
-
-    fun startFlowSimulation() {
-        if (_uiState.value.gameMode == LabGameMode.SANDBOX || _uiState.value.architectGrid.isNotEmpty()) {
-            startArchitectFlow()
-            return
-        }
-
-        val state = _uiState.value
-        if (state.gameStatus == GameStatus.FLOWING) return
-
-        flowJob?.cancel()
-        _uiState.update { it.copy(gameStatus = GameStatus.FLOWING, leakTilePos = null, leakReason = "") }
-
-        flowJob = viewModelScope.launch {
-            val grid = _uiState.value.grid
-            val rows = _uiState.value.rows
-            val cols = _uiState.value.cols
-            val lvl = _uiState.value.currentLevel
-            val rotations = _uiState.value.rotationCount
-            val elapsed = _uiState.value.elapsedSeconds
-
-            val flowResult = LabFlowEngine.validateAndTraceFlow(
-                grid = grid,
-                rows = rows,
-                cols = cols,
-                level = lvl,
-                rotations = rotations,
-                elapsedSeconds = elapsed
-            )
-
-            // Animate progressive flow step-by-step through connected path
-            val path = flowResult.connectedPath
-            for (stepIndex in path.indices) {
-                val pos = path[stepIndex]
-                val prevPos = if (stepIndex > 0) path[stepIndex - 1] else null
-                val nextPos = if (stepIndex < path.size - 1) path[stepIndex + 1] else null
-
-                val entryDir = if (prevPos != null) {
-                    when {
-                        pos.first > prevPos.first -> Direction.N
-                        pos.first < prevPos.first -> Direction.S
-                        pos.second > prevPos.second -> Direction.W
-                        else -> Direction.E
-                    }
-                } else null
-
-                val exitDir = if (nextPos != null) {
-                    when {
-                        nextPos.first > pos.first -> Direction.S
-                        nextPos.first < pos.first -> Direction.N
-                        nextPos.second > pos.second -> Direction.E
-                        else -> Direction.W
-                    }
-                } else null
-
-                if (_uiState.value.isAudioEnabled) {
-                    audio.playLiquidDrip()
-                }
-
-                _uiState.update { current ->
-                    val newGrid = current.grid.mapIndexed { r, rowList ->
-                        rowList.mapIndexed { c, tile ->
-                            if (r == pos.first && c == pos.second) {
-                                val phase = when (tile.type) {
-                                    TileType.TARGET_PRODUCT, TileType.FLASK_RECEIVER -> "organic"
-                                    TileType.TARGET_WASTE -> "aqueous"
-                                    TileType.FLASK_HEATED, TileType.SOURCE_FLASK, TileType.VIGREUX_COLUMN -> "vapor"
-                                    else -> "homogeneous"
-                                }
-                                val physPhase = when (tile.type) {
-                                    TileType.FLASK_HEATED, TileType.SOURCE_FLASK, TileType.VIGREUX_COLUMN -> PhysicalPhase.VAPOR
-                                    TileType.TARGET_WASTE -> PhysicalPhase.LIQUID_AQUEOUS
-                                    TileType.TARGET_PRODUCT, TileType.FLASK_RECEIVER -> PhysicalPhase.LIQUID_ORGANIC
-                                    else -> PhysicalPhase.LIQUID_HOMO
-                                }
-                                tile.copy(
-                                    state = tile.state.copy(
-                                        hasFluid = true,
-                                        phase = phase,
-                                        physicalPhase = physPhase,
-                                        entryDirection = entryDir,
-                                        exitDirection = exitDir
-                                    )
-                                )
-                            } else {
-                                tile
-                            }
-                        }
-                    }
-                    current.copy(grid = newGrid)
-                }
-                delay(300)
-            }
-
-            // Outcome
-            if (flowResult.isSuccess) {
-                timerJob?.cancel()
-                if (_uiState.value.isAudioEnabled) {
-                    audio.playSuccessChime()
-                }
-
-                if (_uiState.value.gameMode == LabGameMode.LAB_RUSH) {
-                    // Lab rush mode bonus: +15 seconds, +points, load next puzzle
-                    val bonusScore = flowResult.totalScore + 250
-                    val newRemaining = (_uiState.value.rushRemainingSeconds + 15).coerceAtMost(90)
-                    val newRounds = _uiState.value.rushRoundsCleared + 1
-                    _uiState.update {
-                        it.copy(
-                            gameStatus = GameStatus.SUCCESS,
-                            rushRemainingSeconds = newRemaining,
-                            rushScore = it.rushScore + bonusScore,
-                            rushRoundsCleared = newRounds,
-                            totalScore = it.rushScore + bonusScore
-                        )
-                    }
-                    delay(1200)
-                    if (_uiState.value.isRushActive && !_uiState.value.rushGameOver) {
-                        val nextPuzzle = LabFlowEngine.generateRushPuzzle(newRounds + 1)
-                        val grid2D = List(nextPuzzle.rows) { r ->
-                            List(nextPuzzle.cols) { c ->
-                                nextPuzzle.tiles.find { it.row == r && it.col == c }
-                                    ?: GridTile("${r}_$c", r, c, TileType.EMPTY)
-                            }
-                        }
-                        _uiState.update {
-                            it.copy(
-                                currentLevel = nextPuzzle,
-                                currentLevelId = nextPuzzle.id,
-                                levelTitle = nextPuzzle.title,
-                                rows = nextPuzzle.rows,
-                                cols = nextPuzzle.cols,
-                                grid = grid2D,
-                                gameStatus = GameStatus.IDLE,
-                                rotationCount = 0
-                            )
-                        }
-                    }
-                } else {
-                    recordVictory(flowResult)
-                    _uiState.update {
-                        it.copy(
-                            gameStatus = GameStatus.SUCCESS,
-                            failureType = FailureType.NONE,
-                            pathType = flowResult.pathType,
-                            purityBonus = flowResult.purityBonus,
-                            speedBonus = flowResult.speedBonus,
-                            totalScore = flowResult.totalScore,
-                            yieldPercent = flowResult.yieldPercent,
-                            purityPercent = flowResult.purityPercent,
-                            starsEarned = flowResult.starsEarned
-                        )
-                    }
-                }
-            } else {
-                if (_uiState.value.isAudioEnabled) {
-                    audio.playLeakWarning()
-                }
-                _uiState.update {
-                    it.copy(
-                        gameStatus = GameStatus.LEAK_DETECTED,
-                        failureType = flowResult.failureType,
-                        leakTilePos = flowResult.leakTilePos,
-                        leakReason = flowResult.leakReason.ifEmpty { "Chemical stream disconnected! Check joint fittings." }
-                    )
-                }
-            }
-        }
-    }
-
-    fun resetApparatus() {
-        if (_uiState.value.gameMode == LabGameMode.SANDBOX || _uiState.value.architectGrid.isNotEmpty()) {
-            drainArchitectFlow()
-            return
-        }
-        flowJob?.cancel()
-        val currentGrid = _uiState.value.grid
-        val clearedGrid = currentGrid.map { rowList ->
-            rowList.map { tile ->
-                tile.copy(state = tile.state.copy(hasFluid = false))
             }
         }
         _uiState.update {
             it.copy(
                 grid = clearedGrid,
-                gameStatus = GameStatus.IDLE,
-                leakTilePos = null,
-                leakReason = ""
+                moveCount = 0,
+                statusMessage = "Bench cleared."
             )
         }
     }
 
-    fun toggleAudio() {
-        _uiState.update { it.copy(isAudioEnabled = !it.isAudioEnabled) }
-    }
+    // =========================================================================
+    // Flow Simulation & Animation
+    // =========================================================================
 
-    private fun recordVictory(flowResult: FlowResult) {
-        val levelId = _uiState.value.currentLevelId
-        val currentStars = _uiState.value.levelStars[levelId] ?: 0
-        val newStars = maxOf(currentStars, flowResult.starsEarned)
+    fun runFlow() {
+        val state = _uiState.value
+        if (state.mode == LabFlowMode.RUSH && state.rushFinished) return
 
-        val currentHighScore = _uiState.value.levelHighScores[levelId] ?: 0
-        val newHighScore = maxOf(currentHighScore, flowResult.totalScore)
+        flowAnimationJob?.cancel()
+        val requiresCond = if (state.mode == LabFlowMode.ARCHITECT) {
+            state.grid.flatten().any { it.type == PieceType.CONDENSER }
+        } else {
+            state.requiresCondenser
+        }
 
-        prefs.edit()
-            .putInt("stars_$levelId", newStars)
-            .putInt("highscore_$levelId", newHighScore)
-            .apply()
-
-        val updatedStars = _uiState.value.levelStars.toMutableMap()
-        updatedStars[levelId] = newStars
-        val updatedHighScores = _uiState.value.levelHighScores.toMutableMap()
-        updatedHighScores[levelId] = newHighScore
+        val result = LabFlowEngine.simulateFlow(state.grid, requiresCondenser = requiresCond)
+        if (state.soundEnabled) {
+            audio.playLiquidDrip()
+        }
 
         _uiState.update {
             it.copy(
-                levelStars = updatedStars,
-                levelHighScores = updatedHighScores
+                isFlowing = true,
+                flowAnimationStep = 0,
+                maxAnimationStep = result.maxStep,
+                simulationResult = result,
+                statusMessage = "Flowing reactant through apparatus..."
             )
         }
 
-        if (_uiState.value.gameMode == LabGameMode.DAILY) {
-            val today = getTodayDateString()
-            val lastDate = _uiState.value.lastCompletedDate
-            val currentStreak = _uiState.value.streakCount
-
-            val newStreak = if (lastDate.isEmpty()) {
-                1
-            } else {
-                try {
-                    val lastLocal = LocalDate.parse(lastDate)
-                    val todayLocal = LocalDate.parse(today)
-                    if (lastLocal.plusDays(1) == todayLocal) {
-                        currentStreak + 1
-                    } else if (lastLocal == todayLocal) {
-                        currentStreak
-                    } else {
-                        1
-                    }
-                } catch (_: Exception) {
-                    currentStreak + 1
+        flowAnimationJob = viewModelScope.launch {
+            for (step in 0..result.maxStep) {
+                _uiState.update { it.copy(flowAnimationStep = step) }
+                if (step < result.maxStep) {
+                    delay(110L)
                 }
             }
-
-            prefs.edit()
-                .putInt("lab_flow_streak", newStreak)
-                .putString("lab_flow_last_date", today)
-                .apply()
-
             _uiState.update {
                 it.copy(
-                    streakCount = newStreak,
-                    lastCompletedDate = today,
-                    isDailyCompletedToday = true
+                    isFlowing = false,
+                    flowAnimationStep = result.maxStep,
+                    statusMessage = result.feedbackMessage
                 )
             }
-        }
-    }
 
-    private fun startTimer() {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch {
-            while (true) {
-                delay(1000)
-                _uiState.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
+            if (result.isSolved) {
+                if (_uiState.value.soundEnabled) {
+                    audio.playSuccessChime()
+                }
+                handlePuzzleSolved()
+            } else if (_uiState.value.soundEnabled && result.leaks.isNotEmpty()) {
+                audio.playLeakWarning()
             }
         }
     }
 
-    private fun resetApparatusState() {
-        flowJob?.cancel()
-        timerJob?.cancel()
-        rushCountdownJob?.cancel()
+    fun drainFlow() {
+        clearFlowStateInternal()
+        _uiState.update { it.copy(statusMessage = "Apparatus drained. Ready to edit.") }
+    }
+
+    private fun clearFlowStateInternal() {
+        flowAnimationJob?.cancel()
+        flowAnimationJob = null
+        _uiState.update {
+            it.copy(
+                isFlowing = false,
+                flowAnimationStep = 0,
+                maxAnimationStep = 0,
+                simulationResult = null
+            )
+        }
+    }
+
+    private fun handlePuzzleSolved() {
+        val state = _uiState.value
+        when (state.mode) {
+            LabFlowMode.CAMPAIGN -> {
+                val updatedCompleted = state.completedLevels + state.levelNumber
+                val nextUnlocked = maxOf(
+                    state.highestUnlockedLevel,
+                    (state.levelNumber + 1).coerceAtMost(LabFlowLevels.campaignLevels.size)
+                )
+                prefs.edit()
+                    .putInt(KEY_HIGHEST_UNLOCKED, nextUnlocked)
+                    .putStringSet(KEY_COMPLETED_LEVELS, updatedCompleted.map { it.toString() }.toSet())
+                    .apply()
+                _uiState.update {
+                    it.copy(
+                        completedLevels = updatedCompleted,
+                        highestUnlockedLevel = nextUnlocked
+                    )
+                }
+            }
+            LabFlowMode.DAILY -> {
+                val today = LocalDate.now()
+                val todayStr = today.toString()
+                val yesterdayStr = today.minusDays(1).toString()
+                val lastDate = prefs.getString(KEY_LAST_DAILY_DATE, "") ?: ""
+                val newStreak = when (lastDate) {
+                    todayStr -> state.dailyStreak.coerceAtLeast(1)
+                    yesterdayStr -> state.dailyStreak + 1
+                    else -> 1
+                }
+                prefs.edit()
+                    .putString(KEY_LAST_DAILY_DATE, todayStr)
+                    .putInt(KEY_DAILY_STREAK, newStreak)
+                    .apply()
+                _uiState.update {
+                    it.copy(
+                        dailyCompletedToday = true,
+                        dailyStreak = newStreak
+                    )
+                }
+            }
+            LabFlowMode.RUSH -> {
+                if (state.rushSecondsRemaining <= 0) return
+                rushTimerJob?.cancel()
+                val newStreak = state.rushStreak + 1
+                val points = 100 + (newStreak * 25)
+                val newScore = state.rushScore + points
+                val best = maxOf(state.rushHighScore, newScore)
+                prefs.edit().putInt(KEY_RUSH_HIGH_SCORE, best).apply()
+
+                _uiState.update {
+                    it.copy(
+                        rushScore = newScore,
+                        rushStreak = newStreak,
+                        rushHighScore = best,
+                        lastSolvedPoints = points,
+                        statusMessage = "+$points pts! Tap Next Puzzle to continue."
+                    )
+                }
+            }
+            LabFlowMode.ARCHITECT -> Unit
+        }
+    }
+
+    fun loadNextRushPuzzle() {
+        val state = _uiState.value
+        if (state.mode != LabFlowMode.RUSH) return
+        if (state.rushSecondsRemaining <= 0) {
+            startRushMode()
+            return
+        }
+        val nextRound = state.levelNumber + 1
+        val nextLevel = LabFlowLevels.generateRushLevel(round = nextRound)
+        currentSolutionGrid = nextLevel.solutionGrid
+        _uiState.update {
+            it.copy(
+                levelNumber = nextRound,
+                levelTitle = nextLevel.title,
+                levelSubtitle = nextLevel.subtitle,
+                requiresCondenser = nextLevel.requiresCondenser,
+                parMoves = nextLevel.parMoves,
+                grid = nextLevel.initialGrid,
+                availablePieces = nextLevel.availablePieces,
+                selectedTool = defaultToolForPieces(nextLevel.availablePieces),
+                moveCount = 0,
+                hintsUsed = 0,
+                lastHintedCell = null,
+                isFlowing = false,
+                flowAnimationStep = 0,
+                maxAnimationStep = 0,
+                simulationResult = null,
+                lastSolvedPoints = 0,
+                statusMessage = "Round $nextRound ready — route fast!"
+            )
+        }
+        startRushCountdown()
+    }
+
+    // =========================================================================
+    // Hint & Audio Preferences
+    // =========================================================================
+
+    fun applyHint(): Boolean {
+        val solution = currentSolutionGrid ?: return false
+        clearFlowStateInternal()
+        val grid = _uiState.value.grid
+
+        var hintTarget: Tile? = null
+        outer@ for (r in grid.indices) {
+            for (c in grid[r].indices) {
+                val current = grid[r][c]
+                val expected = solution[r][c]
+                if (expected.isFixed) continue
+                if (expected.type != PieceType.EMPTY &&
+                    (current.type != expected.type || current.normalizedRotation != expected.normalizedRotation)
+                ) {
+                    hintTarget = expected
+                    break@outer
+                }
+            }
+        }
+
+        if (hintTarget == null) {
+            // Also check if an extra wrong piece is blocking the solution
+            outer2@ for (r in grid.indices) {
+                for (c in grid[r].indices) {
+                    val current = grid[r][c]
+                    val expected = solution[r][c]
+                    if (!current.isFixed && expected.type == PieceType.EMPTY && current.type != PieceType.EMPTY) {
+                        hintTarget = expected
+                        break@outer2
+                    }
+                }
+            }
+        }
+
+        val resolved = hintTarget ?: return false
+        val nextGrid = grid.mapIndexed { r, rowList ->
+            if (r == resolved.row) {
+                rowList.mapIndexed { c, tile ->
+                    if (c == resolved.col) resolved else tile
+                }
+            } else {
+                rowList
+            }
+        }
+
+        if (_uiState.value.soundEnabled) {
+            audio.playClampSnap()
+        }
+
+        val hintedPos = resolved.row to resolved.col
+        _uiState.update {
+            it.copy(
+                grid = nextGrid,
+                hintsUsed = it.hintsUsed + 1,
+                lastHintedCell = hintedPos,
+                statusMessage = "Hint placed ${resolved.type.displayName} at row ${resolved.row + 1}, col ${resolved.col + 1}."
+            )
+        }
+        viewModelScope.launch {
+            delay(1800L)
+            _uiState.update {
+                if (it.lastHintedCell == hintedPos) it.copy(lastHintedCell = null) else it
+            }
+        }
+        return true
+    }
+
+    fun toggleSound() {
+        val next = !_uiState.value.soundEnabled
+        prefs.edit().putBoolean(KEY_SOUND_ENABLED, next).apply()
+        _uiState.update { it.copy(soundEnabled = next) }
+    }
+
+    private fun defaultToolForPieces(pieces: List<PieceType>): LabFlowTool {
+        val first = pieces.firstOrNull() ?: PieceType.STRAIGHT
+        return LabFlowTool.entries.firstOrNull { it.pieceType == first } ?: LabFlowTool.PIPE
+    }
+
+    private fun computeActiveStreak(savedStreak: Int, lastDate: String, today: String): Int {
+        if (lastDate.isBlank()) return 0
+        val yesterday = LocalDate.now().minusDays(1).toString()
+        return if (lastDate == today || lastDate == yesterday) savedStreak else 0
+    }
+
+    private fun stopBackgroundJobs() {
+        flowAnimationJob?.cancel()
+        flowAnimationJob = null
+        rushTimerJob?.cancel()
+        rushTimerJob = null
     }
 
     override fun onCleared() {
         super.onCleared()
-        timerJob?.cancel()
-        flowJob?.cancel()
-        rushCountdownJob?.cancel()
+        stopBackgroundJobs()
+    }
+
+    companion object {
+        const val PREFS_NAME = "lab_flow_prefs"
+        private const val KEY_SOUND_ENABLED = "lab_flow_sound_enabled"
+        private const val KEY_HIGHEST_UNLOCKED = "lab_flow_highest_unlocked"
+        private const val KEY_COMPLETED_LEVELS = "lab_flow_completed_levels"
+        private const val KEY_LAST_DAILY_DATE = "lab_flow_last_date"
+        private const val KEY_DAILY_STREAK = "lab_flow_streak"
+        private const val KEY_RUSH_HIGH_SCORE = "lab_flow_rush_high_score"
     }
 }

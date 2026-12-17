@@ -11,25 +11,58 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.Random
-import kotlin.math.PI
-import kotlin.math.sin
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
-enum class SoundType(val title: String, val subtitle: String, val description: String) {
-    ALPHA_BINAURAL("Alpha Waves (10 Hz)", "Calm Alertness & Pipetting", "200 Hz Left / 210 Hz Right. Synchronizes parietal-occipital alpha rhythm for smooth motor execution and stress reduction."),
-    BETA_BINAURAL("Beta Waves (18 Hz)", "Analytical Data Processing", "200 Hz Left / 218 Hz Right. Stimulates active cognitive focus, statistical calculations and thesis writing."),
-    THETA_BINAURAL("Theta Waves (6 Hz)", "Deep Insight & Flow State", "200 Hz Left / 206 Hz Right. Facilitates intuitive problem-solving and brainstorming novel hypotheses."),
-    PINK_NOISE("Pink Noise (1/f)", "Fume Hood & Shaker Masker", "Equal energy per octave. Natural soothing waterfall acoustic masking for noisy laboratory rooms."),
-    BROWN_NOISE("Brownian (Red) Noise", "Deep Bench Rumble Masking", "Low-frequency weighted rumble. Blocks unpredictable chatter and corridor footsteps."),
-    WHITE_NOISE("White Noise", "Acoustic Shielding", "Full-spectrum equal energy noise. Complete isolation for intense manuscript review."),
-    GENTLE_RAIN("Lab Rain Drops", "Calming Bench Ambiance", "Rhythmic modulated raindrop noise envelope creating a quiet, peaceful workspace.")
+enum class SoundType(
+    val title: String,
+    val subtitle: String,
+    val description: String,
+    val isBinaural: Boolean
+) {
+    ALPHA_BINAURAL(
+        title = "Alpha Waves (10 Hz)",
+        subtitle = "Calm Alertness & Pipetting",
+        description = "200 Hz Left / 210 Hz Right with warm harmonic drone. Supports steady motor focus and stress reduction.",
+        isBinaural = true
+    ),
+    BETA_BINAURAL(
+        title = "Beta Waves (18 Hz)",
+        subtitle = "Analytical Data Processing",
+        description = "200 Hz Left / 218 Hz Right with soft harmonic drone. Ideal for statistical analysis, coding, and writing.",
+        isBinaural = true
+    ),
+    THETA_BINAURAL(
+        title = "Theta Waves (6 Hz)",
+        subtitle = "Deep Insight & Flow State",
+        description = "200 Hz Left / 206 Hz Right with gentle breathing drone. Supports reflective synthesis and problem-solving.",
+        isBinaural = true
+    ),
+    BROWN_NOISE(
+        title = "Brownian (Red) Noise",
+        subtitle = "Warm Deep Cabin & Bench Masking",
+        description = "220 Hz low-pass filtered rumble with zero harsh hiss. Softly masks corridor footsteps and HVAC hum.",
+        isBinaural = false
+    ),
+    PINK_NOISE(
+        title = "Pink Noise (1/f)",
+        subtitle = "Balanced Waterfall Softness",
+        description = "7-stage Paul Kellet 1/f curve gently smoothed above 4 kHz for natural fume hood & shaker masking.",
+        isBinaural = false
+    ),
+    WHITE_NOISE(
+        title = "White Noise",
+        subtitle = "Clean Acoustic Shielding",
+        description = "7 kHz high-cut filtered noise at soft headroom for clean isolation without piercing radio static.",
+        isBinaural = false
+    )
 }
 
 data class SoundscapeTrack(
@@ -39,6 +72,7 @@ data class SoundscapeTrack(
     val description: String,
     val soundType: SoundType? = null,
     val audioUri: Uri? = null,
+    val rawResName: String? = null,
     val isCustom: Boolean = false
 ) {
     companion object {
@@ -61,7 +95,8 @@ data class SoundscapesUiState(
     val isPlaying: Boolean = false,
     val volume: Float = 0.7f,
     val timerDurationMinutes: Int = 30, // 0 means continuous / infinite
-    val timerSecondsRemaining: Int = 30 * 60
+    val timerSecondsRemaining: Int = 30 * 60,
+    val binauralWarmBedEnabled: Boolean = true
 )
 
 class SoundscapesViewModel : ViewModel() {
@@ -69,11 +104,13 @@ class SoundscapesViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(SoundscapesUiState())
     val uiState: StateFlow<SoundscapesUiState> = _uiState.asStateFlow()
 
-    private var audioTrack: AudioTrack? = null
+    private var activeAudioTrack: AudioTrack? = null
     private var mediaPlayer: MediaPlayer? = null
     private var synthesisJob: Job? = null
+    private var playbackCoordinatorJob: Job? = null
     private var timerJob: Job? = null
     private var appContext: Context? = null
+    private val stopSignal = AtomicBoolean(false)
 
     fun setContext(context: Context) {
         if (appContext == null) {
@@ -86,11 +123,18 @@ class SoundscapesViewModel : ViewModel() {
             setContext(context)
         }
         val wasPlaying = _uiState.value.isPlaying
-        if (wasPlaying) {
-            stopAudio()
-        }
         _uiState.update { it.copy(selectedTrack = track) }
         if (wasPlaying) {
+            playAudio()
+        }
+    }
+
+    fun toggleBinauralWarmBed(enabled: Boolean) {
+        if (_uiState.value.binauralWarmBedEnabled == enabled) return
+        val wasPlayingBinaural = _uiState.value.isPlaying &&
+            _uiState.value.selectedTrack.soundType?.isBinaural == true
+        _uiState.update { it.copy(binauralWarmBedEnabled = enabled) }
+        if (wasPlayingBinaural) {
             playAudio()
         }
     }
@@ -101,8 +145,8 @@ class SoundscapesViewModel : ViewModel() {
         val newTrack = SoundscapeTrack(
             id = "custom_${System.currentTimeMillis()}_${cleanName.hashCode()}",
             title = cleanName,
-            subtitle = "Custom Track",
-            description = "Imported local audio file for background laboratory sound masking and focus.",
+            subtitle = "Imported Local Audio",
+            description = "Your own local rain, ambiance, or focus audio synced with the Auto-Stop Timer.",
             soundType = null,
             audioUri = uri,
             isCustom = true
@@ -116,18 +160,39 @@ class SoundscapesViewModel : ViewModel() {
             )
         }
 
-        // Automatically start playing the newly imported track
         playAudio()
+    }
+
+    fun removeCustomTrack(trackId: String) {
+        val current = _uiState.value
+        val removingSelected = current.selectedTrack.id == trackId
+        if (removingSelected && current.isPlaying) {
+            stopAudio()
+        }
+        _uiState.update { state ->
+            val remaining = state.customTracks.filterNot { it.id == trackId }
+            val nextSelected = if (state.selectedTrack.id == trackId) {
+                remaining.firstOrNull() ?: SoundscapeTrack.fromPreset(SoundType.ALPHA_BINAURAL)
+            } else {
+                state.selectedTrack
+            }
+            state.copy(
+                customTracks = remaining,
+                selectedTrack = nextSelected
+            )
+        }
     }
 
     fun setVolume(vol: Float) {
         val clamped = vol.coerceIn(0f, 1f)
         _uiState.update { it.copy(volume = clamped) }
-        audioTrack?.setVolume(clamped)
+        try {
+            activeAudioTrack?.setVolume(clamped)
+        } catch (_: Exception) {
+        }
         try {
             mediaPlayer?.setVolume(clamped, clamped)
-        } catch (e: Exception) {
-            // Ignore volume set error if released
+        } catch (_: Exception) {
         }
     }
 
@@ -149,63 +214,137 @@ class SoundscapesViewModel : ViewModel() {
     }
 
     fun playAudio() {
-        stopAudio()
-        val currentTrack = _uiState.value.selectedTrack
+        val trackToPlay = _uiState.value.selectedTrack
+        val includeWarmBed = _uiState.value.binauralWarmBedEnabled
+
+        // Restore countdown if expired before re-starting
+        if (_uiState.value.timerDurationMinutes > 0 && _uiState.value.timerSecondsRemaining <= 0) {
+            _uiState.update { it.copy(timerSecondsRemaining = it.timerDurationMinutes * 60) }
+        }
         _uiState.update { it.copy(isPlaying = true) }
 
-        // Start duration timer if configured
-        if (_uiState.value.timerDurationMinutes > 0) {
-            timerJob?.cancel()
-            timerJob = viewModelScope.launch {
-                while (_uiState.value.timerSecondsRemaining > 0 && _uiState.value.isPlaying) {
-                    delay(1000L)
-                    _uiState.update {
-                        val next = it.timerSecondsRemaining - 1
-                        if (next <= 0) {
-                            it.copy(timerSecondsRemaining = 0, isPlaying = false)
-                        } else {
-                            it.copy(timerSecondsRemaining = next)
-                        }
-                    }
+        startAutoStopTimerIfNeeded()
+
+        playbackCoordinatorJob?.cancel()
+        playbackCoordinatorJob = viewModelScope.launch {
+            // Gracefully fade out any active DSP / MediaPlayer stream before opening the next one
+            fadeOutAndReleaseCurrentStreams()
+
+            if (!_uiState.value.isPlaying) return@launch
+
+            val ctx = appContext
+            // 1. Custom imported user audio file
+            if (trackToPlay.isCustom && trackToPlay.audioUri != null && ctx != null) {
+                startMediaPlayerFromUri(ctx, trackToPlay.audioUri)
+                return@launch
+            }
+
+            // 2. Optional res/raw/*.ogg seamless loop hook (if resource exists)
+            val rawResName = trackToPlay.rawResName
+            if (!rawResName.isNullOrBlank() && ctx != null) {
+                val resId = resolveRawLoopResId(ctx, rawResName)
+                if (resId != 0) {
+                    startMediaPlayerFromRaw(ctx, resId)
+                    return@launch
                 }
-                if (_uiState.value.timerSecondsRemaining <= 0) {
+            }
+
+            // 3. Real-time 44.1 kHz stereo DSP synthesis
+            val soundType = trackToPlay.soundType ?: SoundType.ALPHA_BINAURAL
+            startDspSynthesis(soundType = soundType, includeWarmBed = includeWarmBed)
+        }
+    }
+
+    private fun startAutoStopTimerIfNeeded() {
+        timerJob?.cancel()
+        if (_uiState.value.timerDurationMinutes <= 0) return
+
+        timerJob = viewModelScope.launch {
+            while (_uiState.value.timerSecondsRemaining > 0 && _uiState.value.isPlaying) {
+                delay(1000L)
+                if (!_uiState.value.isPlaying) break
+                val next = _uiState.value.timerSecondsRemaining - 1
+                if (next <= 0) {
+                    _uiState.update { it.copy(timerSecondsRemaining = 0) }
                     stopAudio()
+                    break
+                } else {
+                    _uiState.update { it.copy(timerSecondsRemaining = next) }
                 }
             }
         }
+    }
 
-        // If it's a custom track with a Uri, play using MediaPlayer
-        if (currentTrack.isCustom && currentTrack.audioUri != null && appContext != null) {
-            try {
-                mediaPlayer = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    setDataSource(appContext!!, currentTrack.audioUri)
-                    isLooping = true
-                    setVolume(_uiState.value.volume, _uiState.value.volume)
-                    prepare()
-                    start()
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
+    private suspend fun fadeOutAndReleaseCurrentStreams() {
+        stopSignal.set(true)
+        synthesisJob?.let { job ->
+            withContext(Dispatchers.Default) {
+                runCatching { job.join() }
+            }
+        }
+        synthesisJob = null
+        activeAudioTrack = null
+
+        mediaPlayer?.let { player ->
+            runCatching {
+                player.setVolume(0f, 0f)
+                player.stop()
+                player.release()
+            }
+        }
+        mediaPlayer = null
+    }
+
+    private fun startMediaPlayerFromUri(context: Context, uri: Uri) {
+        try {
+            val vol = _uiState.value.volume
+            mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(context, uri)
+                isLooping = true
+                setVolume(vol, vol)
+                prepare()
+                start()
+            }
+        } catch (_: Exception) {
+            _uiState.update { it.copy(isPlaying = false) }
+        }
+    }
+
+    private fun startMediaPlayerFromRaw(context: Context, rawResId: Int) {
+        try {
+            val vol = _uiState.value.volume
+            mediaPlayer = MediaPlayer.create(context, rawResId)?.apply {
+                isLooping = true
+                setVolume(vol, vol)
+                start()
+            }
+            if (mediaPlayer == null) {
                 _uiState.update { it.copy(isPlaying = false) }
             }
-            return
+        } catch (_: Exception) {
+            _uiState.update { it.copy(isPlaying = false) }
         }
+    }
 
-        // Otherwise, synthesize preset sound in background AudioTrack
-        val soundType = currentTrack.soundType ?: SoundType.ALPHA_BINAURAL
+    internal fun resolveRawLoopResId(context: Context, rawResName: String): Int {
+        return context.resources.getIdentifier(rawResName, "raw", context.packageName)
+    }
 
+    private fun startDspSynthesis(soundType: SoundType, includeWarmBed: Boolean) {
+        stopSignal.set(false)
         synthesisJob = viewModelScope.launch(Dispatchers.Default) {
-            val sampleRate = 44100
+            val sampleRate = SoundscapeDspEngine.SAMPLE_RATE
             val channelConfig = AudioFormat.CHANNEL_OUT_STEREO
             val audioFormat = AudioFormat.ENCODING_PCM_16BIT
             val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)
-            val bufferSize = maxOf(minBuf, 8192)
+            // Keep write chunk ~23-46 ms so fade-out finishes briskly with zero clicks
+            val bufferSizeBytes = maxOf(minBuf, 4096)
 
             val track = AudioTrack(
                 AudioAttributes.Builder()
@@ -217,121 +356,42 @@ class SoundscapesViewModel : ViewModel() {
                     .setEncoding(audioFormat)
                     .setChannelMask(channelConfig)
                     .build(),
-                bufferSize,
+                bufferSizeBytes,
                 AudioTrack.MODE_STREAM,
                 AudioManager.AUDIO_SESSION_ID_GENERATE
             )
-            audioTrack = track
-            track.setVolume(_uiState.value.volume)
-            track.play()
 
-            val pcmBuffer = ShortArray(bufferSize)
-            val random = Random()
-
-            var leftPhase = 0.0
-            var rightPhase = 0.0
-
-            // Pink noise filter state
-            var b0 = 0.0
-            var b1 = 0.0
-            var b2 = 0.0
-            var b3 = 0.0
-            var b4 = 0.0
-            var b5 = 0.0
-            var b6 = 0.0
-
-            // Brown noise state
-            var brownSample = 0.0
-
-            val leftFreq: Double
-            val rightFreq: Double
-            when (soundType) {
-                SoundType.ALPHA_BINAURAL -> {
-                    leftFreq = 200.0
-                    rightFreq = 210.0
-                }
-                SoundType.BETA_BINAURAL -> {
-                    leftFreq = 200.0
-                    rightFreq = 218.0
-                }
-                SoundType.THETA_BINAURAL -> {
-                    leftFreq = 200.0
-                    rightFreq = 206.0
-                }
-                else -> {
-                    leftFreq = 0.0
-                    rightFreq = 0.0
-                }
-            }
+            activeAudioTrack = track
+            val engine = SoundscapeDspEngine(
+                soundType = soundType,
+                includeBinauralWarmBed = includeWarmBed
+            )
+            // Short chunk (1024 stereo frames = 2048 shorts = ~23 ms) for smooth low-latency fade-out
+            val pcmBuffer = ShortArray(2048)
 
             try {
-                while (isActive && _uiState.value.isPlaying) {
-                    val frameCount = pcmBuffer.size / 2
-                    for (i in 0 until frameCount) {
-                        var leftSample = 0.0
-                        var rightSample = 0.0
+                track.setVolume(_uiState.value.volume)
+                track.play()
 
-                        when (soundType) {
-                            SoundType.ALPHA_BINAURAL, SoundType.BETA_BINAURAL, SoundType.THETA_BINAURAL -> {
-                                leftSample = sin(leftPhase)
-                                rightSample = sin(rightPhase)
-                                leftPhase += 2.0 * PI * leftFreq / sampleRate
-                                rightPhase += 2.0 * PI * rightFreq / sampleRate
-                                if (leftPhase > 2.0 * PI) leftPhase -= 2.0 * PI
-                                if (rightPhase > 2.0 * PI) rightPhase -= 2.0 * PI
-                            }
-                            SoundType.PINK_NOISE -> {
-                                val white = random.nextDouble() * 2.0 - 1.0
-                                b0 = 0.99886 * b0 + white * 0.0555179
-                                b1 = 0.99332 * b1 + white * 0.0750759
-                                b2 = 0.96900 * b2 + white * 0.1538520
-                                b3 = 0.86650 * b3 + white * 0.3104856
-                                b4 = 0.55000 * b4 + white * 0.5329522
-                                b5 = -0.7616 * b5 - white * 0.0168980
-                                val pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11
-                                b6 = white * 0.115926
-                                leftSample = pink
-                                rightSample = pink
-                            }
-                            SoundType.BROWN_NOISE -> {
-                                val white = random.nextDouble() * 2.0 - 1.0
-                                brownSample = (brownSample + (0.02 * white)) / 1.02
-                                val brown = brownSample * 3.5
-                                leftSample = brown
-                                rightSample = brown
-                            }
-                            SoundType.WHITE_NOISE -> {
-                                val white = (random.nextDouble() * 2.0 - 1.0) * 0.3
-                                leftSample = white
-                                rightSample = white
-                            }
-                            SoundType.GENTLE_RAIN -> {
-                                val white = random.nextDouble() * 2.0 - 1.0
-                                b0 = 0.998 * b0 + white * 0.05
-                                b1 = 0.99 * b1 + white * 0.07
-                                val rainNoise = (b0 + b1) * 0.25
-                                // Random water drop pulse
-                                val drop = if (random.nextInt(1000) < 2) (random.nextDouble() * 0.6) else 0.0
-                                leftSample = (rainNoise + drop).coerceIn(-1.0, 1.0)
-                                rightSample = (rainNoise - drop).coerceIn(-1.0, 1.0)
-                            }
-                        }
-
-                        // Convert float (-1.0 to 1.0) to 16-bit PCM (-32767 to 32767)
-                        val amp = 14000.0 // comfortable baseline
-                        pcmBuffer[i * 2] = (leftSample.coerceIn(-1.0, 1.0) * amp).toInt().toShort()
-                        pcmBuffer[i * 2 + 1] = (rightSample.coerceIn(-1.0, 1.0) * amp).toInt().toShort()
+                while (!engine.isFadeOutComplete) {
+                    if (stopSignal.get() || !_uiState.value.isPlaying) {
+                        engine.requestFadeOut()
                     }
-                    track.write(pcmBuffer, 0, pcmBuffer.size)
+                    val writtenShorts = engine.renderStereoPcm(pcmBuffer)
+                    val writeResult = track.write(pcmBuffer, 0, writtenShorts)
+                    if (writeResult < 0) break
                 }
-            } catch (e: Exception) {
-                // Ignore stream cancellation
+            } catch (_: Exception) {
+                // Stream stopped safely
             } finally {
-                try {
+                if (activeAudioTrack === track) {
+                    activeAudioTrack = null
+                }
+                runCatching {
+                    track.pause()
+                    track.flush()
                     track.stop()
                     track.release()
-                } catch (e: Exception) {
-                    // Safe release
                 }
             }
         }
@@ -339,30 +399,45 @@ class SoundscapesViewModel : ViewModel() {
 
     fun stopAudio() {
         _uiState.update { it.copy(isPlaying = false) }
-        synthesisJob?.cancel()
-        synthesisJob = null
         timerJob?.cancel()
         timerJob = null
+        stopSignal.set(true)
 
-        try {
-            audioTrack?.stop()
-            audioTrack?.release()
-        } catch (e: Exception) {
-            // Ignore
+        playbackCoordinatorJob?.cancel()
+        playbackCoordinatorJob = viewModelScope.launch {
+            fadeOutAndReleaseCurrentStreams()
         }
-        audioTrack = null
+    }
 
-        try {
+    private fun stopAudioImmediate() {
+        _uiState.update { it.copy(isPlaying = false) }
+        stopSignal.set(true)
+        timerJob?.cancel()
+        timerJob = null
+        playbackCoordinatorJob?.cancel()
+        playbackCoordinatorJob = null
+        synthesisJob?.cancel()
+        synthesisJob = null
+
+        runCatching {
+            activeAudioTrack?.setVolume(0f)
+            activeAudioTrack?.pause()
+            activeAudioTrack?.flush()
+            activeAudioTrack?.stop()
+            activeAudioTrack?.release()
+        }
+        activeAudioTrack = null
+
+        runCatching {
+            mediaPlayer?.setVolume(0f, 0f)
             mediaPlayer?.stop()
             mediaPlayer?.release()
-        } catch (e: Exception) {
-            // Ignore
         }
         mediaPlayer = null
     }
 
     override fun onCleared() {
         super.onCleared()
-        stopAudio()
+        stopAudioImmediate()
     }
 }

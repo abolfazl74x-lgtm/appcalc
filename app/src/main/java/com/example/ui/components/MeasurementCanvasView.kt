@@ -30,6 +30,7 @@ class MeasurementCanvasView @JvmOverloads constructor(
     var onMeasurementUpdated: ((length: Float?, area: Float?) -> Unit)? = null
     var lastMaskResetTrigger: Int = 0
     var onCalibrationLineDrawn: ((pixelDistance: Float) -> Unit)? = null
+    var onCalibrationLineCoords: ((startX: Float, startY: Float, endX: Float, endY: Float) -> Unit)? = null
     var customPixelsPerUnit: Float? = null
     var measurementUnit: String = "mm"
     
@@ -472,6 +473,7 @@ class MeasurementCanvasView @JvmOverloads constructor(
                             val pixelDistance = hypot((currentX - startX).toDouble(), (currentY - startY).toDouble()).toFloat()
                             if (pixelDistance > 0) {
                                 onCalibrationLineDrawn?.invoke(pixelDistance)
+                                onCalibrationLineCoords?.invoke(startX, startY, currentX, currentY)
                             }
                         }
                     } else if (currentMode == MeasurementMode.CIRCLE) {
@@ -667,6 +669,7 @@ class MeasurementCanvasView @JvmOverloads constructor(
             } else if (currentMode == MeasurementMode.CALIBRATE) {
                 if (pixelDistance > 0) {
                     onCalibrationLineDrawn?.invoke(pixelDistance)
+                    onCalibrationLineCoords?.invoke(startX, startY, currentX, currentY)
                 }
             }
         } else if (currentMode == MeasurementMode.CIRCLE) {

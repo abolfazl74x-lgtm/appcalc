@@ -54,14 +54,17 @@ data class ParticleDetectionParams(
     val minRadiusPx: Float = 4f,
     val maxRadiusPx: Float = 60f,
     val sensitivity: Float = 0.5f,           // 0.0 (strict/darker) to 1.0 (lenient/lighter)
-    val separationFactor: Float = 0.55f,     // Cluster Separation slider (0.1f to 0.9f) for normalized Distance Transform threshold
-    val circularityThreshold: Float = 0.35f, // Minimum Circularity filter (4 * PI * Area / Perimeter^2)
+    val separationFactor: Float = 0.50f,     // Cluster Separation slider (0.1f to 0.9f) for NMS peak merging
+    val circularityThreshold: Float = 0.55f, // Minimum Circularity filter (4 * PI * Area / Perimeter^2)
     val solidityThreshold: Float = 0.65f,    // Minimum Solidity filter (ContourArea / ConvexHullArea)
     val exclusionZones: List<RectF> = emptyList(), // Exclusion zones (e.g., scale bar / metadata overlays) in bitmap coordinates
-    val darknessThreshold: Int? = null,      // Maps to adaptive threshold C offset when adjusted in UI
+    val darknessThreshold: Int? = null,      // Direct grayscale threshold (0..255)
     val claheClipLimit: Double = 2.0,
     val adaptiveBlockSize: Int = 35,
-    val adaptiveC: Double = 12.0
+    val adaptiveC: Double = 12.0,
+    val detectBrightParticles: Boolean = false, // false = TEM dark particles; true = SEM bright particles
+    val excludeEdges: Boolean = true,           // Reject half-cut border particles touching image edges
+    val useLocalAdaptive: Boolean = false       // false = illumination-flattened global threshold (default)
 )
 
 /**
@@ -79,14 +82,15 @@ data class ParticleAnalysisSummary(
 )
 
 /**
- * ImageJ-Replicated OpenCV TEM/SEM Nanoparticle Analyzer:
- * 1. Binarize & Fill Holes: Adaptive thresholding + `MORPH_CLOSE` + contour hole-filling to produce solid particle blobs.
- * 2. ImageJ-Style Distance Transform & Local Maxima: `Imgproc.distanceTransform` -> `Core.normalize(0..1)` -> `Imgproc.threshold` tied to the Cluster Separation slider (`0.1f..0.9f`).
- * 3. Connected Components (Labeling): 8-bit `peaks` -> `Imgproc.connectedComponents` -> shift labels by +1 (background = 1) and mark unknown border region (`mask - peaks`) as 0.
- * 4. Watershed Separation: Convert to 3-channel BGR `Mat` (`CV_8UC3`) and run `Imgproc.watershed(colorImage, markers)` (borders become `-1`).
- * 5. Particle Extraction: Extract single-particle masks for each label, run `Imgproc.findContours`, filter by Circularity, Solidity, and Exclusion Zones, and compute calibrated `Area_nm2` and `Diameter_nm`.
+ * OpenCV + Pure-Kotlin TEM/SEM Nanoparticle Analyzer:
+ * 1. Background Flattening & Binarization: Grayscale (+ invert for bright SEM particles), illumination shading correction, global/Otsu thresholding, morphological open/close & hole-filling.
+ * 2. True Local Maxima Peak Finding: 2D Euclidean distance transform -> 3x3 smoothing -> 5x5 local maxima -> descending-radius greedy NMS.
+ * 3. Distance-Guided Priority Watershed: Seed compact peak disks and flood strictly by `-dist` inside mask.
+ * 4. Fast Single-Pass BBox Extraction & Filtering: Single pass bounding boxes -> tiny ROI `findContours` -> edge exclusion, exact circularity, solidity, and exclusion zones.
  */
 object ParticleAnalyzer {
+
+    private data class PeakCandidate(val x: Int, val y: Int, val r: Float)
 
     /**
      * Computes the optimal Otsu reference threshold (0..255) for initial slider calibration.
@@ -99,14 +103,23 @@ object ParticleAnalyzer {
 
         val pixels = IntArray(totalPixels)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        val histogram = IntArray(256)
+        val lum = IntArray(totalPixels)
         for (i in 0 until totalPixels) {
             val color = pixels[i]
             val r = (color shr 16) and 0xFF
             val g = (color shr 8) and 0xFF
             val b = color and 0xFF
-            val lum = (0.299 * r + 0.587 * g + 0.114 * b).toInt().coerceIn(0, 255)
-            histogram[lum]++
+            lum[i] = (0.299 * r + 0.587 * g + 0.114 * b).toInt().coerceIn(0, 255)
+        }
+        return computeOtsuFromArray(lum)
+    }
+
+    private fun computeOtsuFromArray(values: IntArray): Int {
+        val totalPixels = values.size
+        if (totalPixels <= 0) return 128
+        val histogram = IntArray(256)
+        for (v in values) {
+            histogram[v.coerceIn(0, 255)]++
         }
 
         var sum = 0.0
@@ -138,6 +151,180 @@ object ParticleAnalyzer {
             }
         }
         return if (varMax > 0.0) ((tStart + tEnd) / 2).coerceIn(10, 245) else 128
+    }
+
+    /**
+     * Fast separable 3x3 Gaussian blur `[1, 2, 1] / 4` on an `IntArray` grayscale buffer.
+     */
+    private fun gaussianSmooth3x3(src: IntArray, width: Int, height: Int): IntArray {
+        val tmp = IntArray(width * height)
+        val dst = IntArray(width * height)
+        for (y in 0 until height) {
+            val rowOff = y * width
+            for (x in 0 until width) {
+                val xm = if (x > 0) x - 1 else 0
+                val xp = if (x + 1 < width) x + 1 else width - 1
+                tmp[rowOff + x] = (src[rowOff + xm] + 2 * src[rowOff + x] + src[rowOff + xp] + 2) shr 2
+            }
+        }
+        for (y in 0 until height) {
+            val ym = (if (y > 0) y - 1 else 0) * width
+            val y0 = y * width
+            val yp = (if (y + 1 < height) y + 1 else height - 1) * width
+            for (x in 0 until width) {
+                dst[y0 + x] = (tmp[ym + x] + 2 * tmp[y0 + x] + tmp[yp + x] + 2) shr 2
+            }
+        }
+        return dst
+    }
+
+    /**
+     * Fast separable 3x3 Gaussian smooth `[1, 2, 1] / 4` on float distance map.
+     */
+    private fun smoothFloat3x3(src: FloatArray, width: Int, height: Int): FloatArray {
+        val tmp = FloatArray(width * height)
+        val dst = FloatArray(width * height)
+        for (y in 0 until height) {
+            val rowOff = y * width
+            for (x in 0 until width) {
+                val xm = if (x > 0) x - 1 else 0
+                val xp = if (x + 1 < width) x + 1 else width - 1
+                tmp[rowOff + x] = (src[rowOff + xm] + 2f * src[rowOff + x] + src[rowOff + xp]) * 0.25f
+            }
+        }
+        for (y in 0 until height) {
+            val ym = (if (y > 0) y - 1 else 0) * width
+            val y0 = y * width
+            val yp = (if (y + 1 < height) y + 1 else height - 1) * width
+            for (x in 0 until width) {
+                dst[y0 + x] = (tmp[ym + x] + 2f * tmp[y0 + x] + tmp[yp + x]) * 0.25f
+            }
+        }
+        return dst
+    }
+
+    /**
+     * Estimates smooth bright background illumination using a downsampled rolling-max envelope + wide box smoothing,
+     * preserving large dark agglomerate interiors while flattening uneven carbon-grid shading.
+     * Returns `null` if the background is already uniform (range < 18) so synthetic/flat images remain untouched.
+     */
+    private fun estimateUnevenBackground(gray: IntArray, width: Int, height: Int, maxRadiusPx: Float): IntArray? {
+        val minDim = kotlin.math.min(width, height)
+        if (minDim < 32) return null
+
+        val ds = max(4, minDim / 96)
+        val dw = max(2, (width + ds - 1) / ds)
+        val dh = max(2, (height + ds - 1) / ds)
+        val dsMax = IntArray(dw * dh)
+
+        for (dy in 0 until dh) {
+            val y0 = dy * ds
+            val y1 = kotlin.math.min(height, y0 + ds)
+            for (dx in 0 until dw) {
+                val x0 = dx * ds
+                val x1 = kotlin.math.min(width, x0 + ds)
+                var best = 0
+                for (y in y0 until y1) {
+                    val rowOff = y * width
+                    for (x in x0 until x1) {
+                        val v = gray[rowOff + x]
+                        if (v > best) best = v
+                    }
+                }
+                dsMax[dy * dw + dx] = best
+            }
+        }
+
+        // Separable morphological dilation across particle scale so agglomerates don't depress background estimate
+        val dilateR = max(2, (max(maxRadiusPx * 1.4f, minDim * 0.14f) / ds).roundToInt())
+        val dilTmp = IntArray(dw * dh)
+        val dilOut = IntArray(dw * dh)
+        for (y in 0 until dh) {
+            val rowOff = y * dw
+            for (x in 0 until dw) {
+                var m = 0
+                val xStart = max(0, x - dilateR)
+                val xEnd = kotlin.math.min(dw - 1, x + dilateR)
+                for (kx in xStart..xEnd) {
+                    val v = dsMax[rowOff + kx]
+                    if (v > m) m = v
+                }
+                dilTmp[rowOff + x] = m
+            }
+        }
+        for (y in 0 until dh) {
+            val yStart = max(0, y - dilateR)
+            val yEnd = kotlin.math.min(dh - 1, y + dilateR)
+            for (x in 0 until dw) {
+                var m = 0
+                for (ky in yStart..yEnd) {
+                    val v = dilTmp[ky * dw + x]
+                    if (v > m) m = v
+                }
+                dilOut[y * dw + x] = m
+            }
+        }
+
+        // Smooth the bright envelope twice with a wide box filter
+        val smoothR = max(2, (minDim * 0.08f / ds).roundToInt())
+        var cur = dilOut
+        repeat(2) {
+            val hBuf = IntArray(dw * dh)
+            val vBuf = IntArray(dw * dh)
+            for (y in 0 until dh) {
+                val rowOff = y * dw
+                for (x in 0 until dw) {
+                    val xStart = max(0, x - smoothR)
+                    val xEnd = kotlin.math.min(dw - 1, x + smoothR)
+                    var sum = 0
+                    for (kx in xStart..xEnd) sum += cur[rowOff + kx]
+                    hBuf[rowOff + x] = sum / (xEnd - xStart + 1)
+                }
+            }
+            for (y in 0 until dh) {
+                val yStart = max(0, y - smoothR)
+                val yEnd = kotlin.math.min(dh - 1, y + smoothR)
+                val cnt = yEnd - yStart + 1
+                for (x in 0 until dw) {
+                    var sum = 0
+                    for (ky in yStart..yEnd) sum += hBuf[ky * dw + x]
+                    vBuf[y * dw + x] = sum / cnt
+                }
+            }
+            cur = vBuf
+        }
+
+        var bgMin = 255
+        var bgMax = 0
+        for (v in cur) {
+            if (v < bgMin) bgMin = v
+            if (v > bgMax) bgMax = v
+        }
+        if (bgMax - bgMin < 18) return null
+
+        // Bilinearly upsample to full resolution
+        val bgFull = IntArray(width * height)
+        for (y in 0 until height) {
+            val fy = (y.toFloat() / ds).coerceIn(0f, (dh - 1).toFloat())
+            val y0 = fy.toInt()
+            val y1 = kotlin.math.min(dh - 1, y0 + 1)
+            val wy = fy - y0
+            val rowOff = y * width
+            for (x in 0 until width) {
+                val fx = (x.toFloat() / ds).coerceIn(0f, (dw - 1).toFloat())
+                val x0 = fx.toInt()
+                val x1 = kotlin.math.min(dw - 1, x0 + 1)
+                val wx = fx - x0
+                val v00 = cur[y0 * dw + x0]
+                val v10 = cur[y0 * dw + x1]
+                val v01 = cur[y1 * dw + x0]
+                val v11 = cur[y1 * dw + x1]
+                val top = v00 + (v10 - v00) * wx
+                val bot = v01 + (v11 - v01) * wx
+                bgFull[rowOff + x] = (top + (bot - top) * wy).roundToInt().coerceIn(1, 255)
+            }
+        }
+        return bgFull
     }
 
     /**
@@ -205,12 +392,11 @@ object ParticleAnalyzer {
     }
 
     /**
-     * Executes the ImageJ-replicated "Binary -> Fill Holes -> Distance Transform Watershed -> Analyze Particles" pipeline:
-     * 1. Binarize & Fill Holes (`adaptiveThreshold` + `MORPH_CLOSE` + contour hole filling)
-     * 2. ImageJ-style Distance Transform & Local Maxima (`distanceTransform` -> `Core.normalize(0..1)` -> `threshold(clusterSeparationSliderValue)`)
-     * 3. Connected Components Labeling (`peaks` -> 8-bit -> `connectedComponents` -> background = 1, unknown = 0)
-     * 4. Watershed Separation (`watershed(colorImage, markers)`, setting boundaries between touching particles to `-1`)
-     * 5. Particle Extraction (single-particle mask -> `findContours` -> Circularity, Solidity, and Exclusion Zone filters -> `Area_nm2` & `Diameter_nm`)
+     * Executes the upgraded TEM/SEM nanoparticle segmentation & watershed pipeline:
+     * 1. Polarity normalization + illumination flattening + global/Otsu binarization + morphology & hole fill.
+     * 2. 2D Euclidean distance transform + true local maxima + descending-radius greedy NMS.
+     * 3. Priority-queue distance-guided watershed flooding inside foreground mask.
+     * 4. Single-pass bounding-box ROI contour extraction, edge exclusion, exact circularity, solidity, and exclusion zones.
      */
     suspend fun autoDetectParticles(
         bitmap: Bitmap,
@@ -223,58 +409,87 @@ object ParticleAnalyzer {
 
         val srcMat = Mat()
         val grayMat = Mat()
-        val claheMat = Mat()
         val denoisedMat = Mat()
         val binaryMat = Mat()
         val openedMask = Mat()
         val mask = Mat()
         val dist = Mat()
-        val peaks = Mat()
-        val peaks8U = Mat()
-        val unknown = Mat()
-        val markers = Mat()
-        val colorImage = Mat()
 
         try {
             // =========================================================================
-            // STEP 1: Binarize & Fill Holes
+            // STEP 1: Polarity Normalization, Background Flattening, Binarize & Fill Holes
             // =========================================================================
             Utils.bitmapToMat(bitmap, srcMat)
             Imgproc.cvtColor(srcMat, grayMat, Imgproc.COLOR_RGBA2GRAY)
 
-            val clahe = Imgproc.createCLAHE(
-                clipLimit = params.claheClipLimit.coerceIn(1.0, 8.0),
-                tileGridSize = Size(8.0, 8.0)
-            )
-            clahe.apply(grayMat, claheMat)
-            Imgproc.bilateralFilter(claheMat, denoisedMat, 9, 75.0, 75.0)
-
-            // Ensure blockSize is odd and large enough to span across nanoparticles
-            val dynamicBlock = max(params.adaptiveBlockSize, (params.maxRadiusPx.toInt() * 2) + 1)
-            val blockSize = if (dynamicBlock % 2 == 1) dynamicBlock else dynamicBlock + 1
-
-            // Map darknessThreshold / sensitivity to adaptive C offset
-            val effectiveC = if (params.darknessThreshold != null) {
-                val deltaFromMid = 128 - params.darknessThreshold.coerceIn(10, 245)
-                (params.adaptiveC + deltaFromMid * 0.12).coerceIn(4.0, 45.0)
-            } else {
-                (18.0 - params.sensitivity * 12.0).coerceIn(4.0, 40.0)
+            val rows = grayMat.rows()
+            val cols = grayMat.cols()
+            val total = rows * cols
+            val grayBytes = grayMat.byteData
+            val rawGray = IntArray(total)
+            for (i in 0 until total) {
+                val lum = grayBytes[i].toInt() and 0xFF
+                rawGray[i] = if (params.detectBrightParticles) 255 - lum else lum
             }
 
-            Imgproc.adaptiveThreshold(
-                denoisedMat,
-                binaryMat,
-                255.0,
-                Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                Imgproc.THRESH_BINARY_INV,
-                blockSize,
-                effectiveC
-            )
+            val smoothedGray = gaussianSmooth3x3(rawGray, cols, rows)
+
+            binaryMat.create(rows, cols, CvType.CV_8UC1)
+            val binaryBytes = binaryMat.byteData
+
+            if (!params.useLocalAdaptive) {
+                val bgField = estimateUnevenBackground(smoothedGray, cols, rows, params.maxRadiusPx)
+                val flatGray = if (bgField != null) {
+                    IntArray(total) { i -> (smoothedGray[i] - bgField[i] + 220).coerceIn(0, 255) }
+                } else {
+                    smoothedGray
+                }
+
+                val otsuRaw = computeOtsuFromArray(smoothedGray)
+                val otsuFlat = if (bgField != null) computeOtsuFromArray(flatGray) else otsuRaw
+
+                val threshold = if (params.darknessThreshold != null) {
+                    val userBase = if (params.detectBrightParticles) {
+                        (255 - params.darknessThreshold).coerceIn(0, 255)
+                    } else {
+                        params.darknessThreshold.coerceIn(0, 255)
+                    }
+                    (userBase + (otsuFlat - otsuRaw)).coerceIn(5, 250)
+                } else {
+                    (otsuFlat + ((params.sensitivity - 0.5f) * 60f)).roundToInt().coerceIn(5, 250)
+                }
+
+                for (i in 0 until total) {
+                    binaryBytes[i] = if (flatGray[i] < threshold) 255.toByte() else 0
+                }
+            } else {
+                denoisedMat.create(rows, cols, CvType.CV_8UC1)
+                val dBytes = denoisedMat.byteData
+                for (i in 0 until total) {
+                    dBytes[i] = smoothedGray[i].coerceIn(0, 255).toByte()
+                }
+                val dynamicBlock = max(params.adaptiveBlockSize, (params.maxRadiusPx.toInt() * 2) + 1)
+                val blockSize = if (dynamicBlock % 2 == 1) dynamicBlock else dynamicBlock + 1
+                val effectiveC = if (params.darknessThreshold != null) {
+                    val baseVal = if (params.detectBrightParticles) 255 - params.darknessThreshold else params.darknessThreshold
+                    val deltaFromMid = 128 - baseVal.coerceIn(10, 245)
+                    (params.adaptiveC + deltaFromMid * 0.12).coerceIn(4.0, 45.0)
+                } else {
+                    (18.0 - params.sensitivity * 12.0).coerceIn(4.0, 40.0)
+                }
+                Imgproc.adaptiveThreshold(
+                    denoisedMat,
+                    binaryMat,
+                    255.0,
+                    Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                    Imgproc.THRESH_BINARY_INV,
+                    blockSize,
+                    effectiveC
+                )
+            }
 
             val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(3.0, 3.0))
-            // Remove isolated 1-2px background noise specks first
             Imgproc.morphologyEx(binaryMat, openedMask, Imgproc.MORPH_OPEN, kernel, Point(-1.0, -1.0), 1)
-            // Morphological closing + contour fill to eliminate internal holes inside particles (solid blobs)
             Imgproc.morphologyEx(openedMask, mask, Imgproc.MORPH_CLOSE, kernel, Point(-1.0, -1.0), 1)
 
             val holeContours = ArrayList<MatOfPoint>()
@@ -284,95 +499,327 @@ object ParticleAnalyzer {
                 Imgproc.drawContours(mask, holeContours, -1, Scalar(255.0), Imgproc.FILLED)
             }
             holeHierarchy.release()
+            kernel.release()
 
             // =========================================================================
-            // STEP 2: ImageJ-style Distance Transform & Local Maxima (The Core Fix)
+            // STEP 2: True Local Maxima Peak Finding (No Global Min-Max Normalization!)
             // =========================================================================
             Imgproc.distanceTransform(mask, dist, Imgproc.DIST_L2, 5)
-            Core.normalize(dist, dist, 0.0, 1.0, Core.NORM_MINMAX)
+            val smoothDist = smoothFloat3x3(dist.floatData, cols, rows)
+            val maskBytes = mask.byteData
 
-            val clusterSeparationSliderValue = params.separationFactor.coerceIn(0.1f, 0.9f).toDouble()
-            Imgproc.threshold(dist, peaks, clusterSeparationSliderValue, 1.0, Imgproc.THRESH_BINARY)
+            val minPeakDist = max(params.minRadiusPx * 0.60f, 2.5f)
+            val candidates = ArrayList<PeakCandidate>()
 
-            // =========================================================================
-            // STEP 3: Connected Components (Labeling)
-            // =========================================================================
-            peaks.convertTo(peaks8U, CvType.CV_8U, 255.0)
-            val numLabels = Imgproc.connectedComponents(peaks8U, markers)
+            for (y in 1 until rows - 1) {
+                val rowOff = y * cols
+                for (x in 1 until cols - 1) {
+                    val idx = rowOff + x
+                    if ((maskBytes[idx].toInt() and 0xFF) == 0) continue
+                    val v = smoothDist[idx]
+                    if (v < minPeakDist) continue
 
-            // Unknown region = border/interior of initial mask minus the peaks
-            Core.subtract(mask, peaks8U, unknown)
+                    // 5x5 local maximum check (plateau-safe >=, resolved by greedy NMS below)
+                    var isLocalMax = true
+                    val yMin = max(0, y - 2)
+                    val yMax = kotlin.math.min(rows - 1, y + 2)
+                    val xMin = max(0, x - 2)
+                    val xMax = kotlin.math.min(cols - 1, x + 2)
+                    outer@ for (ny in yMin..yMax) {
+                        val nRow = ny * cols
+                        for (nx in xMin..xMax) {
+                            if (smoothDist[nRow + nx] > v) {
+                                isLocalMax = false
+                                break@outer
+                            }
+                        }
+                    }
+                    if (isLocalMax) {
+                        candidates.add(PeakCandidate(x, y, v))
+                    }
+                }
+            }
 
-            val rows = markers.rows()
-            val cols = markers.cols()
-            val markerData = markers.intData
-            val unknownData = unknown.byteData
-            for (i in 0 until rows * cols) {
-                // Add 1 to all labels so sure background is 1
-                markerData[i] = markerData[i] + 1
-                // Set the unknown region (mask minus peaks) to 0 so Watershed floods it
-                if ((unknownData[i].toInt() and 0xFF) == 255) {
-                    markerData[i] = 0
+            if (candidates.isEmpty()) {
+                return@withContext emptyList()
+            }
+
+            // Greedy descending-radius Non-Maximum Suppression (scale-invariant across agglomerates + small particles)
+            candidates.sortByDescending { it.r }
+            val sep = params.separationFactor.coerceIn(0.1f, 0.9f)
+            val mergeRatio = 0.45f + sep * 1.10f       // 0.1 -> 0.56, 0.5 -> 1.00, 0.7 -> 1.22, 0.9 -> 1.44
+            val coreSuppressRatio = 0.35f + sep * 0.35f // suppresses false internal ripples inside large disks
+
+            val acceptedPeaks = ArrayList<PeakCandidate>()
+            for (cand in candidates) {
+                var suppressed = false
+                for (acc in acceptedPeaks) {
+                    val dx = (cand.x - acc.x).toFloat()
+                    val dy = (cand.y - acc.y).toFloat()
+                    val distSq = dx * dx + dy * dy
+                    val minAllow = kotlin.math.min(cand.r, acc.r) * mergeRatio
+                    val coreAllow = max(cand.r, acc.r) * coreSuppressRatio
+                    if (distSq < minAllow * minAllow || distSq < coreAllow * coreAllow) {
+                        suppressed = true
+                        break
+                    }
+                }
+                if (!suppressed) {
+                    acceptedPeaks.add(cand)
                 }
             }
 
             // =========================================================================
-            // STEP 4: Watershed Separation
+            // STEP 3 & 4: Distance-Guided Priority Watershed Flooding
             // =========================================================================
-            // Imgproc.watershed requires an 8-bit 3-channel (CV_8UC3) color image
-            Imgproc.cvtColor(denoisedMat, colorImage, Imgproc.COLOR_GRAY2BGR)
-            Imgproc.watershed(colorImage, markers)
+            val markerData = IntArray(total)
+            for (i in 0 until total) {
+                markerData[i] = if ((maskBytes[i].toInt() and 0xFF) == 0) 1 else 0
+            }
+
+            val seedPixels = ArrayList<Int>(acceptedPeaks.size * 16)
+            for (k in acceptedPeaks.indices) {
+                val peak = acceptedPeaks[k]
+                val label = k + 2
+                val seedR = max(1, kotlin.math.min((peak.r * 0.35f).toInt(), 6))
+                val rSq = seedR * seedR
+                val yMin = max(0, peak.y - seedR)
+                val yMax = kotlin.math.min(rows - 1, peak.y + seedR)
+                val xMin = max(0, peak.x - seedR)
+                val xMax = kotlin.math.min(cols - 1, peak.x + seedR)
+                for (ny in yMin..yMax) {
+                    val dy = ny - peak.y
+                    val rowOff = ny * cols
+                    for (nx in xMin..xMax) {
+                        val dx = nx - peak.x
+                        if (dx * dx + dy * dy <= rSq) {
+                            val nIdx = rowOff + nx
+                            if ((maskBytes[nIdx].toInt() and 0xFF) != 0 && markerData[nIdx] == 0) {
+                                markerData[nIdx] = label
+                                seedPixels.add(nIdx)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Primitive binary max-heap ordered by smoothDist[pixelIdx] descending
+            var heap = IntArray(max(256, total / 8))
+            var heapSize = 0
+            val inQueue = BooleanArray(total)
+
+            fun heapPush(pixelIdx: Int) {
+                if (heapSize >= heap.size) {
+                    heap = heap.copyOf(heap.size * 2)
+                }
+                var i = heapSize++
+                val prio = smoothDist[pixelIdx]
+                while (i > 0) {
+                    val parent = (i - 1) ushr 1
+                    val pIdx = heap[parent]
+                    if (smoothDist[pIdx] >= prio) break
+                    heap[i] = pIdx
+                    i = parent
+                }
+                heap[i] = pixelIdx
+            }
+
+            fun heapPop(): Int {
+                val top = heap[0]
+                val last = heap[--heapSize]
+                if (heapSize > 0) {
+                    var i = 0
+                    val prio = smoothDist[last]
+                    val half = heapSize ushr 1
+                    while (i < half) {
+                        var child = (i shl 1) + 1
+                        var cIdx = heap[child]
+                        val right = child + 1
+                        if (right < heapSize && smoothDist[heap[right]] > smoothDist[cIdx]) {
+                            child = right
+                            cIdx = heap[right]
+                        }
+                        if (prio >= smoothDist[cIdx]) break
+                        heap[i] = cIdx
+                        i = child
+                    }
+                    heap[i] = last
+                }
+                return top
+            }
+
+            fun enqueueNeighbors(idx: Int) {
+                val x = idx % cols
+                val y = idx / cols
+                if (x > 0) {
+                    val n = idx - 1
+                    if (markerData[n] == 0 && !inQueue[n]) {
+                        inQueue[n] = true
+                        heapPush(n)
+                    }
+                }
+                if (x + 1 < cols) {
+                    val n = idx + 1
+                    if (markerData[n] == 0 && !inQueue[n]) {
+                        inQueue[n] = true
+                        heapPush(n)
+                    }
+                }
+                if (y > 0) {
+                    val n = idx - cols
+                    if (markerData[n] == 0 && !inQueue[n]) {
+                        inQueue[n] = true
+                        heapPush(n)
+                    }
+                }
+                if (y + 1 < rows) {
+                    val n = idx + cols
+                    if (markerData[n] == 0 && !inQueue[n]) {
+                        inQueue[n] = true
+                        heapPush(n)
+                    }
+                }
+            }
+
+            for (sIdx in seedPixels) {
+                enqueueNeighbors(sIdx)
+            }
+
+            while (heapSize > 0) {
+                val idx = heapPop()
+                if (markerData[idx] != 0) continue
+
+                val x = idx % cols
+                val y = idx / cols
+                var foundLabel = 0
+                var conflict = false
+
+                if (x > 0) {
+                    val l = markerData[idx - 1]
+                    if (l >= 2) foundLabel = l
+                }
+                if (x + 1 < cols) {
+                    val l = markerData[idx + 1]
+                    if (l >= 2) {
+                        if (foundLabel == 0) foundLabel = l else if (foundLabel != l) conflict = true
+                    }
+                }
+                if (!conflict && y > 0) {
+                    val l = markerData[idx - cols]
+                    if (l >= 2) {
+                        if (foundLabel == 0) foundLabel = l else if (foundLabel != l) conflict = true
+                    }
+                }
+                if (!conflict && y + 1 < rows) {
+                    val l = markerData[idx + cols]
+                    if (l >= 2) {
+                        if (foundLabel == 0) foundLabel = l else if (foundLabel != l) conflict = true
+                    }
+                }
+
+                if (conflict) {
+                    markerData[idx] = -1
+                } else if (foundLabel >= 2) {
+                    markerData[idx] = foundLabel
+                    enqueueNeighbors(idx)
+                }
+            }
 
             // =========================================================================
-            // STEP 5: Particle Extraction, Shape Filters (Circularity & Solidity) & Exclusion Zones
+            // STEP 5: Single-Pass BBox Extraction, Edge Exclusion & Shape Filters
             // =========================================================================
+            val numParticles = acceptedPeaks.size
+            val counts = IntArray(numParticles)
+            val minXs = IntArray(numParticles) { Int.MAX_VALUE }
+            val minYs = IntArray(numParticles) { Int.MAX_VALUE }
+            val maxXs = IntArray(numParticles) { Int.MIN_VALUE }
+            val maxYs = IntArray(numParticles) { Int.MIN_VALUE }
+
+            for (y in 0 until rows) {
+                val rowOff = y * cols
+                for (x in 0 until cols) {
+                    val lbl = markerData[rowOff + x]
+                    if (lbl >= 2) {
+                        val pIdx = lbl - 2
+                        if (pIdx in 0 until numParticles) {
+                            counts[pIdx]++
+                            if (x < minXs[pIdx]) minXs[pIdx] = x
+                            if (x > maxXs[pIdx]) maxXs[pIdx] = x
+                            if (y < minYs[pIdx]) minYs[pIdx] = y
+                            if (y > maxYs[pIdx]) maxYs[pIdx] = y
+                        }
+                    }
+                }
+            }
+
             val minAreaPx = PI * params.minRadiusPx * params.minRadiusPx
             val maxAreaPx = PI * params.maxRadiusPx * params.maxRadiusPx * 2.5
-            val minCircularity = (params.circularityThreshold.coerceIn(0.1f, 0.95f) * 0.65f).toDouble()
+            val minCircularity = params.circularityThreshold.coerceIn(0.05f, 0.95f).toDouble()
             val minSolidity = params.solidityThreshold.coerceIn(0.3f, 0.95f).toDouble()
 
             val detectedParticles = ArrayList<ParticleRecord>()
             var nextId = 1
 
-            val singleParticleMask = Mat(rows, cols, CvType.CV_8UC1)
             val hierarchy = Mat()
             val contours = ArrayList<MatOfPoint>()
             val hullIndices = MatOfInt()
 
-            // Loop through unique labels in markers (excluding background 1 and watershed borders -1)
-            for (label in 2..numLabels) {
-                val maskBytes = singleParticleMask.byteData
-                var pixelCount = 0
-                for (i in 0 until rows * cols) {
-                    if (markerData[i] == label) {
-                        maskBytes[i] = 255.toByte()
-                        pixelCount++
-                    } else {
-                        maskBytes[i] = 0
-                    }
-                }
+            for (pIdx in 0 until numParticles) {
+                val pixelCount = counts[pIdx]
                 if (pixelCount < minAreaPx * 0.5) continue
 
+                val minX = minXs[pIdx]
+                val maxX = maxXs[pIdx]
+                val minY = minYs[pIdx]
+                val maxY = maxYs[pIdx]
+
+                // Reject border-clipped particles if excludeEdges is enabled
+                if (params.excludeEdges && (minX <= 1 || minY <= 1 || maxX >= cols - 2 || maxY >= rows - 2)) {
+                    continue
+                }
+
+                val roiW = (maxX - minX + 1) + 2
+                val roiH = (maxY - minY + 1) + 2
+                val localMask = Mat(roiH, roiW, CvType.CV_8UC1)
+                val localBytes = localMask.byteData
+                val targetLabel = pIdx + 2
+                for (y in minY..maxY) {
+                    val srcRow = y * cols
+                    val dstRow = (y - minY + 1) * roiW + 1
+                    for (x in minX..maxX) {
+                        if (markerData[srcRow + x] == targetLabel) {
+                            localBytes[dstRow + (x - minX)] = 255.toByte()
+                        }
+                    }
+                }
+
                 Imgproc.findContours(
-                    singleParticleMask,
+                    localMask,
                     contours,
                     hierarchy,
                     Imgproc.RETR_EXTERNAL,
                     Imgproc.CHAIN_APPROX_SIMPLE
                 )
+                localMask.release()
 
-                val bestContour = contours.maxByOrNull { Imgproc.contourArea(it) } ?: continue
+                val bestLocalContour = contours.maxByOrNull { Imgproc.contourArea(it) } ?: continue
+                val offsetX = (minX - 1).toDouble()
+                val offsetY = (minY - 1).toDouble()
+                val contourPts = bestLocalContour.toList().map { pt ->
+                    Point(pt.x + offsetX, pt.y + offsetY)
+                }
+                val bestContour = MatOfPoint(*contourPts.toTypedArray())
+
                 val contourAreaPx = max(Imgproc.contourArea(bestContour), pixelCount.toDouble())
                 if (contourAreaPx < minAreaPx || contourAreaPx > maxAreaPx) continue
 
-                // Equivalent Diameter in Bitmap Pixels: Diameter_px = 2 * sqrt(contourArea / PI)
                 val equivalentDiameterPx = (2.0 * sqrt(contourAreaPx / PI)).toFloat()
                 val equivalentRadiusPx = equivalentDiameterPx / 2.0f
                 if (equivalentRadiusPx < params.minRadiusPx || equivalentRadiusPx > params.maxRadiusPx * 1.4f) {
                     continue
                 }
 
-                // Shape-Based Filter 1: Circularity = 4 * PI * Area / Perimeter^2
+                // Exact Circularity Filter: 4 * PI * Area / Perimeter^2
                 val perimeter = Imgproc.arcLength(bestContour, true)
                 val circularity = if (perimeter > 0.0) {
                     ((4.0 * PI * contourAreaPx) / (perimeter * perimeter)).coerceIn(0.0, 1.0)
@@ -381,9 +828,8 @@ object ParticleAnalyzer {
                 }
                 if (circularity < minCircularity) continue
 
-                // Shape-Based Filter 2: Solidity = ContourArea / ConvexHullArea
+                // Solidity Filter: ContourArea / ConvexHullArea
                 Imgproc.convexHull(bestContour, hullIndices)
-                val contourPts = bestContour.toList()
                 val hullPts = hullIndices.toList().mapNotNull { contourPts.getOrNull(it) }
                 val hullArea = if (hullPts.size >= 3) {
                     max(Imgproc.contourArea(MatOfPoint(*hullPts.toTypedArray())), contourAreaPx)
@@ -393,12 +839,10 @@ object ParticleAnalyzer {
                 val solidity = if (hullArea > 0.0) (contourAreaPx / hullArea).coerceIn(0.0, 1.0) else 1.0
                 if (solidity < minSolidity) continue
 
-                // Calculate exact contour centroid via spatial moments
                 val m = Imgproc.moments(bestContour)
                 val cx = if (m.m00 > 1e-3) (m.m10 / m.m00).toFloat() else contourPts.map { it.x }.average().toFloat()
                 val cy = if (m.m00 > 1e-3) (m.m01 / m.m00).toFloat() else contourPts.map { it.y }.average().toFloat()
 
-                // Exclusion Zones Filter: Reject particles whose centroid or bounding box falls in an excluded region
                 val bbox = Imgproc.boundingRect(bestContour)
                 val particleRect = RectF(
                     bbox.x.toFloat(),
@@ -411,9 +855,6 @@ object ParticleAnalyzer {
                 }
                 if (isExcluded) continue
 
-                // Real-world conversion using Bitmap-calibrated pxPerNm:
-                // Area_nm2 = contourArea / (pxPerNm * pxPerNm)
-                // Diameter_nm = 2 * sqrt(Area_nm2 / PI)
                 val pxPerNm = pixelsPerUnit.toDouble()
                 val areaNm2 = contourAreaPx / (pxPerNm * pxPerNm)
                 val diameterNm = (2.0 * sqrt(areaNm2 / PI)).toFloat()
@@ -438,25 +879,16 @@ object ParticleAnalyzer {
                 )
             }
 
-            singleParticleMask.release()
             hierarchy.release()
-            kernel.release()
-
             detectedParticles
         } finally {
             srcMat.release()
             grayMat.release()
-            claheMat.release()
             denoisedMat.release()
             binaryMat.release()
             openedMask.release()
             mask.release()
             dist.release()
-            peaks.release()
-            peaks8U.release()
-            unknown.release()
-            markers.release()
-            colorImage.release()
         }
     }
 

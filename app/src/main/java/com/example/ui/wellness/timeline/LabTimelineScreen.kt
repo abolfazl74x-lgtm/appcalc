@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.AudioGuidePlaceholderSheet
+import com.example.ui.components.ToolScienceSheet
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -76,6 +80,8 @@ fun LabTimelineScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showRoutineDropdown by remember { mutableStateOf(false) }
     var showDeleteRoutineConfirm by remember { mutableStateOf(false) }
+    var showAudioGuideSheet by remember { mutableStateOf(false) }
+    var showScienceSheet by remember { mutableStateOf(false) }
 
     val currentRoutine = uiState.currentRoutine
 
@@ -104,112 +110,140 @@ fun LabTimelineScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 4.dp)
+                    ) {
                         Text(
-                            "Lab Timeline & Routine Scheduler",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            text = "Lab Timeline & Routine Scheduler",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "Concurrent Gantt timeline, parallel tracks & sync alerts",
+                            text = "Concurrent Gantt & parallel lab tracks",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("timeline_back_button")
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    // Sound Mute/Unmute Toggle
-                    IconButton(onClick = { viewModel.toggleSound() }) {
-                        Icon(
-                            if (uiState.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
-                            contentDescription = if (uiState.soundEnabled) "Mute Alerts" else "Enable Alerts",
-                            tint = if (uiState.soundEnabled) NeonEmerald else MaterialTheme.colorScheme.outline
-                        )
-                    }
-
-                    // View Mode Switcher
-                    IconButton(onClick = {
-                        val nextMode = if (uiState.viewMode == TimelineViewMode.GANTT_CHART) {
-                            TimelineViewMode.TASK_CARDS
-                        } else {
-                            TimelineViewMode.GANTT_CHART
-                        }
-                        viewModel.setViewMode(nextMode)
-                    }) {
-                        Icon(
-                            if (uiState.viewMode == TimelineViewMode.GANTT_CHART) {
-                                Icons.AutoMirrored.Filled.ViewList
-                            } else {
-                                Icons.Default.ViewTimeline
-                            },
-                            contentDescription = "Switch View Mode"
-                        )
-                    }
-
-                    // More Options Menu
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Menu")
-                        }
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { showAudioGuideSheet = true },
+                            modifier = Modifier.testTag("timeline_audio_guide_button")
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("New Routine") },
-                                onClick = {
-                                    showMenu = false
-                                    viewModel.openCreateRoutineDialog()
-                                },
-                                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) }
+                            Icon(
+                                imageVector = Icons.Outlined.HelpOutline,
+                                contentDescription = "Audio Guide"
                             )
-                            if (currentRoutine != null) {
+                        }
+                        IconButton(
+                            onClick = { showScienceSheet = true },
+                            modifier = Modifier.testTag("timeline_science_info_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = "Science Behind Lab Timeline"
+                            )
+                        }
+
+                        // More Options Menu
+                        Box {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier.testTag("timeline_more_menu_button")
+                            ) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                            }
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false }
+                            ) {
                                 DropdownMenuItem(
-                                    text = { Text("Rename Routine") },
+                                    text = {
+                                        Text(
+                                            if (uiState.soundEnabled) "Sound Alerts: On" else "Sound Alerts: Off"
+                                        )
+                                    },
                                     onClick = {
                                         showMenu = false
-                                        viewModel.openEditRoutineDialog(currentRoutine)
+                                        viewModel.toggleSound()
                                     },
-                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) }
+                                    leadingIcon = {
+                                        Icon(
+                                            if (uiState.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                            contentDescription = null
+                                        )
+                                    }
                                 )
+                                HorizontalDivider()
                                 DropdownMenuItem(
-                                    text = { Text("Duplicate Routine") },
+                                    text = { Text("New Routine") },
                                     onClick = {
                                         showMenu = false
-                                        viewModel.duplicateRoutine(currentRoutine.id)
+                                        viewModel.openCreateRoutineDialog()
                                     },
-                                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) }
+                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) }
                                 )
-                                if (uiState.routines.size > 1) {
+                                if (currentRoutine != null) {
                                     DropdownMenuItem(
-                                        text = { Text("Delete Routine", color = MaterialTheme.colorScheme.error) },
+                                        text = { Text("Rename Routine") },
                                         onClick = {
                                             showMenu = false
-                                            showDeleteRoutineConfirm = true
+                                            viewModel.openEditRoutineDialog(currentRoutine)
                                         },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
+                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) }
                                     )
+                                    DropdownMenuItem(
+                                        text = { Text("Duplicate Routine") },
+                                        onClick = {
+                                            showMenu = false
+                                            viewModel.duplicateRoutine(currentRoutine.id)
+                                        },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) }
+                                    )
+                                    if (uiState.routines.size > 1) {
+                                        DropdownMenuItem(
+                                            text = { Text("Delete Routine", color = MaterialTheme.colorScheme.error) },
+                                            onClick = {
+                                                showMenu = false
+                                                showDeleteRoutineConfirm = true
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Reset to Preset Protocols") },
+                                    onClick = {
+                                        showMenu = false
+                                        viewModel.resetToDefaults()
+                                    },
+                                    leadingIcon = { Icon(Icons.Default.Restore, contentDescription = null) }
+                                )
                             }
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Reset to Preset Protocols") },
-                                onClick = {
-                                    showMenu = false
-                                    viewModel.resetToDefaults()
-                                },
-                                leadingIcon = { Icon(Icons.Default.Restore, contentDescription = null) }
-                            )
                         }
                     }
                 }
@@ -221,7 +255,8 @@ fun LabTimelineScreen(
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("Add Task") },
                 containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.testTag("timeline_add_task_fab")
             )
         }
     ) { padding ->
@@ -280,34 +315,48 @@ fun LabTimelineScreen(
                 )
             }
 
-            // Timeline View Section Header
+            // Timeline View Section Header with Integrated 2-Option Segmented View Switcher
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = if (uiState.viewMode == TimelineViewMode.GANTT_CHART) {
-                                "Multi-Track Concurrent Timeline"
-                            } else {
-                                "Chronological Task Schedule"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        val activeCount = currentRoutine?.tasks?.count {
-                            it.getState(uiState.elapsedSeconds) == TaskState.ACTIVE
-                        } ?: 0
-                        Text(
-                            text = "$activeCount active • ${currentRoutine?.tasks?.size ?: 0} total scheduled",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                        ) {
+                            Text(
+                                text = if (uiState.viewMode == TimelineViewMode.GANTT_CHART) {
+                                    "Multi-Track Concurrent Timeline"
+                                } else {
+                                    "Chronological Task Schedule"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val activeCount = currentRoutine?.tasks?.count {
+                                it.getState(uiState.elapsedSeconds) == TaskState.ACTIVE
+                            } ?: 0
+                            Text(
+                                text = "$activeCount active • ${currentRoutine?.tasks?.size ?: 0} total scheduled",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        TimelineViewModeSegmentedPill(
+                            selectedMode = uiState.viewMode,
+                            onSelectMode = { viewModel.setViewMode(it) }
                         )
                     }
 
-                    // Track legend or filter
                     if (uiState.viewMode == TimelineViewMode.TASK_CARDS) {
                         TrackFilterRow(
                             selectedTrack = uiState.filterTrack,
@@ -351,11 +400,28 @@ fun LabTimelineScreen(
                 }
             }
 
-            // Bottom Spacing for FAB
+            // Bottom Spacing for FAB clearance
             item {
-                Spacer(modifier = Modifier.height(72.dp))
+                Spacer(modifier = Modifier.height(88.dp))
             }
         }
+    }
+
+    if (showAudioGuideSheet) {
+        AudioGuidePlaceholderSheet(
+            toolName = "Concurrent Gantt & parallel lab tracks",
+            title = "Audio Guide — Lab Timeline",
+            accentColor = NeonEmerald,
+            onDismiss = { showAudioGuideSheet = false }
+        )
+    }
+
+    if (showScienceSheet) {
+        ToolScienceSheet(
+            title = "Science Behind Lab Timeline",
+            accentColor = NeonEmerald,
+            onDismiss = { showScienceSheet = false }
+        )
     }
 
     // Add Task Dialog
@@ -672,12 +738,36 @@ private fun LiveSessionDashboardCard(
                     }
                 }
 
-                // Quick stats
-                Text(
-                    text = "${completedTasks.size}/${routine?.tasks?.size ?: 0} Finished",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF94A3B8)
-                )
+                // Quick stats + Reset Session button neatly anchored top-right
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "${completedTasks.size}/${routine?.tasks?.size ?: 0} Finished",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF94A3B8)
+                    )
+                    IconButton(
+                        onClick = onReset,
+                        modifier = Modifier.testTag("timeline_reset_session_btn")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(InstrumentSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = "Reset Session",
+                                tint = Color(0xFFCBD5E1),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -785,23 +875,31 @@ private fun LiveSessionDashboardCard(
 
             Spacer(Modifier.height(16.dp))
 
-            // Action Buttons Row (Start / Pause / Resume / Reset / Jumps)
+            // Action Buttons Row (-5m | Start Lab Session | +5m) with generous breathing room
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // -5 Min Jump
                 FilledTonalButton(
                     onClick = { onJump(-300) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = InstrumentSurface,
                         contentColor = Color.White
-                    )
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("timeline_jump_minus_5m")
                 ) {
-                    Text("-5m", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    Text(
+                        text = "-5m",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
 
                 // Primary Start / Pause / Resume Button
@@ -813,7 +911,11 @@ private fun LiveSessionDashboardCard(
                             TimelineSessionStatus.PAUSED -> onResume()
                         }
                     },
-                    modifier = Modifier.height(48.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("timeline_start_pause_btn"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isRunning) NeonRose else NeonEmerald,
@@ -822,44 +924,41 @@ private fun LiveSessionDashboardCard(
                 ) {
                     Icon(
                         if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = null
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = when (status) {
                             TimelineSessionStatus.IDLE -> "Start Lab Session"
                             TimelineSessionStatus.RUNNING -> "Pause Session"
                             TimelineSessionStatus.PAUSED -> "Resume Session"
                         },
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 // +5 Min Jump
                 FilledTonalButton(
                     onClick = { onJump(300) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = InstrumentSurface,
                         contentColor = Color.White
-                    )
-                ) {
-                    Text("+5m", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                }
-
-                // Reset Button
-                IconButton(
-                    onClick = onReset,
+                    ),
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(InstrumentSurface)
+                        .height(48.dp)
+                        .testTag("timeline_jump_plus_5m")
                 ) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = "Reset Session",
-                        tint = Color(0xFF94A3B8)
+                    Text(
+                        text = "+5m",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -970,13 +1069,17 @@ private fun GanttTimelineChart(
 
             Spacer(Modifier.height(12.dp))
 
-            // Horizontally Scrollable Gantt Canvas with Continuous Needle Overlay
+            // Horizontally Scrollable Gantt Canvas with Dedicated Top Playhead Cap Lane
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(scrollState)
             ) {
-                Column(modifier = Modifier.width(chartWidthDp)) {
+                Column(
+                    modifier = Modifier
+                        .width(chartWidthDp)
+                        .padding(top = 22.dp)
+                ) {
                     // Time Axis Header with Real Clock Time
                     Row(
                         modifier = Modifier
@@ -1040,32 +1143,35 @@ private fun GanttTimelineChart(
                 }
 
                 // Continuous Vertical Red Line Overlay (DAW / Video Editor Playhead)
-                // matchParentSize guarantees it spans from y=0 (top of axis) all the way down across all tracks
                 Box(
                     modifier = Modifier.matchParentSize()
                 ) {
-                    // Continuous thin vertical red needle (2.dp wide)
+                    val needleLineX = scrubberOffsetDp.coerceIn(1.dp, (chartWidthDp - 2.dp).coerceAtLeast(1.dp))
+                    val badgeMaxX = (chartWidthDp - 58.dp).coerceAtLeast(4.dp)
+                    val clampedBadgeX = (scrubberOffsetDp - 24.dp).coerceIn(4.dp, badgeMaxX)
+
+                    // Continuous thin vertical red needle (2.dp wide) starting right under the playhead pill
                     Box(
                         modifier = Modifier
-                            .offset(x = scrubberOffsetDp)
+                            .offset(x = needleLineX, y = 18.dp)
                             .width(2.dp)
                             .fillMaxHeight()
                             .background(Color(0xFFEF4444))
                     )
 
-                    // Scrubber Top Playhead Cap with Real Clock Time
+                    // Scrubber Top Playhead Cap clamped safely inside the ruler so it never clips or overlaps ticks
                     val needleClockTime = remember(sessionStartTime, elapsedSeconds) {
                         sessionStartTime.plusSeconds(elapsedSeconds.toLong()).format(timeFormatter)
                     }
                     Surface(
                         modifier = Modifier
-                            .offset(x = scrubberOffsetDp - 20.dp, y = (-2).dp),
-                        shape = RoundedCornerShape(4.dp),
+                            .offset(x = clampedBadgeX, y = 0.dp),
+                        shape = RoundedCornerShape(6.dp),
                         color = Color(0xFFEF4444),
                         shadowElevation = 4.dp
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -1074,7 +1180,7 @@ private fun GanttTimelineChart(
                                     .clip(CircleShape)
                                     .background(Color.White)
                             )
-                            Spacer(Modifier.width(3.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = needleClockTime,
                                 color = Color.White,
@@ -1439,6 +1545,61 @@ private fun SwimlaneTrackRow(
 // ----------------------------------------------------
 
 @Composable
+private fun TimelineViewModeSegmentedPill(
+    selectedMode: TimelineViewMode,
+    onSelectMode: (TimelineViewMode) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.testTag("timeline_view_mode_switcher")
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            val isGantt = selectedMode == TimelineViewMode.GANTT_CHART
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(width = 36.dp, height = 30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (isGantt) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .clickable(role = Role.Tab) { onSelectMode(TimelineViewMode.GANTT_CHART) }
+                    .testTag("timeline_mode_gantt_btn"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ViewTimeline,
+                    contentDescription = "Gantt Timeline View",
+                    tint = if (isGantt) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(width = 36.dp, height = 30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (!isGantt) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .clickable(role = Role.Tab) { onSelectMode(TimelineViewMode.TASK_CARDS) }
+                    .testTag("timeline_mode_list_btn"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ViewList,
+                    contentDescription = "Task List View",
+                    tint = if (!isGantt) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TrackFilterRow(
     selectedTrack: String?,
     onSelectTrack: (String?) -> Unit
@@ -1542,11 +1703,11 @@ private fun TaskScheduleCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                    IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Task", modifier = Modifier.size(16.dp))
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit Task", modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete Task", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete Task", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
                     }
                 }
             }

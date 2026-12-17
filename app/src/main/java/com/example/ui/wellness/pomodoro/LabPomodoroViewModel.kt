@@ -1,6 +1,7 @@
 package com.example.ui.wellness.pomodoro
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 enum class PomodoroMode(val title: String, val defaultMinutes: Int) {
     FOCUS("Focus Session", 25),
@@ -48,17 +50,27 @@ data class PomodoroUiState(
     val totalSecondsRemaining: Int = 25 * 60,
     val initialTotalSeconds: Int = 25 * 60,
     val completedSessions: Int = 0,
-    
+
     // Linked Incubation Timer
     val incubationEnabled: Boolean = false,
     val selectedIncubationName: String = "Primary Antibody (Western)",
     val incubationSecondsRemaining: Int = 120 * 60,
     val initialIncubationSeconds: Int = 120 * 60,
     val incubationStatus: TimerStatus = TimerStatus.IDLE,
-    val incubationAlertMessage: String? = null
+    val incubationAlertMessage: String? = null,
+
+    // Focus Evaluation & Session Analytics
+    val selectedChartPeriod: FocusChartPeriod = FocusChartPeriod.DAILY,
+    val pendingQualitySessionId: String? = null,
+    val pendingQualityDurationMinutes: Int = 0,
+    val analyticsSummary: FocusEvaluationSummary = PomodoroAnalyticsEngine.computeSummary(emptyList())
 )
 
-class LabPomodoroViewModel : ViewModel() {
+class LabPomodoroViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val storage = PomodoroSessionStorage(application)
+    private var sessionRecords: MutableList<FocusSessionRecord> = mutableListOf()
+    private var focusElapsedSecondsThisSprint: Int = 0
 
     private val _uiState = MutableStateFlow(PomodoroUiState())
     val uiState: StateFlow<PomodoroUiState> = _uiState.asStateFlow()
@@ -66,8 +78,15 @@ class LabPomodoroViewModel : ViewModel() {
     private var pomodoroJob: Job? = null
     private var incubationJob: Job? = null
 
+    init {
+        sessionRecords = storage.loadSessions().toMutableList()
+        refreshAnalyticsState()
+    }
+
     fun selectMode(mode: PomodoroMode) {
+        recordPartialFocusSessionIfEligible()
         pausePomodoro()
+        focusElapsedSecondsThisSprint = 0
         val seconds = mode.defaultMinutes * 60
         _uiState.update {
             it.copy(
@@ -89,7 +108,12 @@ class LabPomodoroViewModel : ViewModel() {
         pomodoroJob = viewModelScope.launch {
             while (_uiState.value.totalSecondsRemaining > 0 && _uiState.value.timerStatus == TimerStatus.RUNNING) {
                 delay(1000L)
+                var completedSessionToSave: FocusSessionRecord? = null
+
                 _uiState.update { state ->
+                    if (state.currentMode == PomodoroMode.FOCUS) {
+                        focusElapsedSecondsThisSprint += 1
+                    }
                     val next = state.totalSecondsRemaining - 1
                     if (next <= 0) {
                         val isFocus = state.currentMode == PomodoroMode.FOCUS
@@ -98,6 +122,17 @@ class LabPomodoroViewModel : ViewModel() {
                             if ((newCompleted % 4) == 0) PomodoroMode.LONG_BREAK else PomodoroMode.SHORT_BREAK
                         } else {
                             PomodoroMode.FOCUS
+                        }
+                        if (isFocus) {
+                            val loggedMinutes = ((focusElapsedSecondsThisSprint + 30) / 60).coerceAtLeast(1)
+                            completedSessionToSave = FocusSessionRecord(
+                                id = UUID.randomUUID().toString(),
+                                timestamp = System.currentTimeMillis(),
+                                durationMinutes = loggedMinutes,
+                                completed = true,
+                                focusRating = null
+                            )
+                            focusElapsedSecondsThisSprint = 0
                         }
                         val nextSeconds = nextMode.defaultMinutes * 60
                         state.copy(
@@ -111,6 +146,10 @@ class LabPomodoroViewModel : ViewModel() {
                         state.copy(totalSecondsRemaining = next)
                     }
                 }
+
+                completedSessionToSave?.let { record ->
+                    persistNewSession(record, showQualityPrompt = true)
+                }
             }
         }
     }
@@ -121,7 +160,9 @@ class LabPomodoroViewModel : ViewModel() {
     }
 
     fun resetPomodoro() {
+        recordPartialFocusSessionIfEligible()
         pomodoroJob?.cancel()
+        focusElapsedSecondsThisSprint = 0
         val seconds = _uiState.value.currentMode.defaultMinutes * 60
         _uiState.update {
             it.copy(
@@ -141,13 +182,96 @@ class LabPomodoroViewModel : ViewModel() {
     }
 
     fun skipSession() {
+        recordPartialFocusSessionIfEligible()
         pomodoroJob?.cancel()
+        focusElapsedSecondsThisSprint = 0
         val nextMode = if (_uiState.value.currentMode == PomodoroMode.FOCUS) {
             PomodoroMode.SHORT_BREAK
         } else {
             PomodoroMode.FOCUS
         }
-        selectMode(nextMode)
+        val seconds = nextMode.defaultMinutes * 60
+        _uiState.update {
+            it.copy(
+                currentMode = nextMode,
+                timerStatus = TimerStatus.IDLE,
+                totalSecondsRemaining = seconds,
+                initialTotalSeconds = seconds
+            )
+        }
+    }
+
+    fun selectChartPeriod(period: FocusChartPeriod) {
+        _uiState.update { it.copy(selectedChartPeriod = period) }
+    }
+
+    fun submitFocusQuality(rating: FocusQualityRating) {
+        val targetId = _uiState.value.pendingQualitySessionId ?: return
+        val idx = sessionRecords.indexOfLast { it.id == targetId }
+        if (idx >= 0) {
+            sessionRecords[idx] = sessionRecords[idx].copy(focusRating = rating.value)
+            storage.saveSessions(sessionRecords)
+        }
+        _uiState.update {
+            it.copy(
+                pendingQualitySessionId = null,
+                pendingQualityDurationMinutes = 0
+            )
+        }
+        refreshAnalyticsState()
+    }
+
+    fun dismissFocusQualityPrompt() {
+        _uiState.update {
+            it.copy(
+                pendingQualitySessionId = null,
+                pendingQualityDurationMinutes = 0
+            )
+        }
+    }
+
+    /**
+     * Logs a partial focus session if the user spent at least 60 seconds in focus mode
+     * before resetting, skipping, or switching modes.
+     */
+    private fun recordPartialFocusSessionIfEligible() {
+        val state = _uiState.value
+        if (state.currentMode == PomodoroMode.FOCUS && focusElapsedSecondsThisSprint >= 60) {
+            val mins = (focusElapsedSecondsThisSprint / 60).coerceAtLeast(1)
+            val record = FocusSessionRecord(
+                id = UUID.randomUUID().toString(),
+                timestamp = System.currentTimeMillis(),
+                durationMinutes = mins,
+                completed = false,
+                focusRating = null
+            )
+            focusElapsedSecondsThisSprint = 0
+            persistNewSession(record, showQualityPrompt = false)
+        }
+    }
+
+    private fun persistNewSession(record: FocusSessionRecord, showQualityPrompt: Boolean) {
+        sessionRecords.add(record)
+        storage.saveSessions(sessionRecords)
+        val summary = PomodoroAnalyticsEngine.computeSummary(sessionRecords)
+        _uiState.update { state ->
+            state.copy(
+                completedSessions = summary.todayCompletedCount,
+                analyticsSummary = summary,
+                pendingQualitySessionId = if (showQualityPrompt) record.id else state.pendingQualitySessionId,
+                pendingQualityDurationMinutes = if (showQualityPrompt) record.durationMinutes else state.pendingQualityDurationMinutes
+            )
+        }
+    }
+
+    private fun refreshAnalyticsState() {
+        val summary = PomodoroAnalyticsEngine.computeSummary(sessionRecords)
+        _uiState.update { state ->
+            state.copy(
+                completedSessions = summary.todayCompletedCount,
+                analyticsSummary = summary
+            )
+        }
     }
 
     // Incubation Sync Controls

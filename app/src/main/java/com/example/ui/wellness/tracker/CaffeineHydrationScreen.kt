@@ -1,25 +1,42 @@
 package com.example.ui.wellness.tracker
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.AudioGuidePlaceholderSheet
+import com.example.ui.components.ToolScienceSheet
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,6 +47,12 @@ private val CaffeineAmber = Color(0xFFB45309)
 private val CaffeineBg = Color(0xFFFEF3C7)
 private val SageGreen = Color(0xFF2E7D6E)
 
+private enum class ActiveTimeDialogMode {
+    ACTIVE_START,
+    ACTIVE_END,
+    BEDTIME
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CaffeineHydrationScreen(
@@ -37,48 +60,143 @@ fun CaffeineHydrationScreen(
     onBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
     var showCustomCaffeineDialog by remember { mutableStateOf(false) }
     var customDrinkName by remember { mutableStateOf("") }
     var customDrinkMg by remember { mutableStateOf("80") }
 
+    var showAudioGuideSheet by remember { mutableStateOf(false) }
+    var showScienceSheet by remember { mutableStateOf(false) }
+    var showAddReminderSheet by remember { mutableStateOf(false) }
+    var activeTimeDialogMode by remember { mutableStateOf<ActiveTimeDialogMode?>(null) }
+
+    // Pending action to run once POST_NOTIFICATIONS permission is granted on Android 13+
+    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingNotificationAction
+        pendingNotificationAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            // Still allow saving UI settings gracefully, and inform user politely
+            action?.invoke()
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    message = "Notification permission denied. Enable notifications in Settings to receive alerts.",
+                    duration = SnackbarDuration.Short
+                )
+            }
+        }
+    }
+
+    fun runWithNotificationPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingNotificationAction = action
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        action()
+    }
+
+    fun showUndoSnackbar(message: String, onUndo: () -> Unit) {
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onUndo()
+            }
+        }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(
-                            "Caffeine & Hydration",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            text = "Caffeine & Hydration",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "Bench Fluid Balance & Half-Life Kinetics",
+                            text = "Bench Fluid Balance & Half-Life Kinetics",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("caffeine_hydration_back_button")
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.undoLastWater() }) {
-                        Icon(Icons.Default.Undo, contentDescription = "Undo Water")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { showAudioGuideSheet = true },
+                            modifier = Modifier.testTag("caffeine_audio_guide_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.HelpOutline,
+                                contentDescription = "Audio Guide"
+                            )
+                        }
+                        IconButton(
+                            onClick = { showScienceSheet = true },
+                            modifier = Modifier.testTag("caffeine_science_info_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = "Science Behind Caffeine & Hydration"
+                            )
+                        }
                     }
                 }
             )
         }
     ) { padding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Section 1: Hydration Tracker Card
-            item {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("caffeine_hydration_scroll_container"),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Section 1: Hydration Tracker Card
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = WaterBg),
@@ -94,7 +212,10 @@ fun CaffeineHydrationScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
@@ -105,22 +226,29 @@ fun CaffeineHydrationScreen(
                                     Icon(Icons.Default.WaterDrop, contentDescription = null, tint = WaterCyan)
                                 }
                                 Spacer(Modifier.width(10.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "Lab Hydration Tracker",
+                                        text = "Lab Hydration Tracker",
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF0369A1),
-                                        fontSize = 16.sp
+                                        fontSize = 16.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        "Target: ${uiState.waterGoalMl} mL / day",
+                                        text = "Target: ${uiState.waterGoalMl} mL / day",
                                         fontSize = 12.sp,
-                                        color = Color(0xFF0284C7)
+                                        color = Color(0xFF0284C7),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
 
-                            TextButton(onClick = { viewModel.resetWater() }) {
+                            TextButton(
+                                onClick = { viewModel.resetWater() },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
                                 Text("Reset", fontSize = 12.sp, color = WaterCyan)
                             }
                         }
@@ -200,25 +328,33 @@ fun CaffeineHydrationScreen(
                                 750 to "Flask"
                             ).forEach { (amount, label) ->
                                 Button(
-                                    onClick = { viewModel.addWater(amount) },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = WaterCyan),
+                                    onClick = {
+                                        viewModel.addWater(amount)
+                                        showUndoSnackbar("Logged +$amount mL water") {
+                                            viewModel.undoLastWater()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = WaterCyan
+                                    ),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(vertical = 8.dp)
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text("+$amount", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                        Text(label, fontSize = 9.sp, color = Color.Gray)
+                                        Text(label, fontSize = 9.sp, color = Color.Gray, maxLines = 1)
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // Section 2: Caffeine Pharmacokinetics & Sleep Readiness
-            item {
+                // Section 2: Caffeine Pharmacokinetics & Sleep Readiness
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = CaffeineBg),
@@ -234,7 +370,10 @@ fun CaffeineHydrationScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
@@ -245,23 +384,69 @@ fun CaffeineHydrationScreen(
                                     Icon(Icons.Default.Coffee, contentDescription = null, tint = CaffeineAmber)
                                 }
                                 Spacer(Modifier.width(10.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "Caffeine Pharmacokinetics",
+                                        text = "Caffeine Pharmacokinetics",
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF78350F),
-                                        fontSize = 16.sp
+                                        fontSize = 16.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        "Elimination Half-Life: 5.0h",
+                                        text = "Elimination Half-Life: 5.0h",
                                         fontSize = 12.sp,
-                                        color = CaffeineAmber
+                                        color = CaffeineAmber,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
 
-                            TextButton(onClick = { viewModel.resetCaffeine() }) {
+                            TextButton(
+                                onClick = { viewModel.resetCaffeine() },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
                                 Text("Clear", fontSize = 12.sp, color = CaffeineAmber)
+                            }
+                        }
+
+                        // FDA 400 mg daily limit in-app warning banner
+                        AnimatedVisibility(visible = uiState.totalCaffeineConsumedTodayMg >= 300.0) {
+                            val isOverLimit = uiState.totalCaffeineConsumedTodayMg >= uiState.fdaSafetyLimitMg
+                            val bannerBg = if (isOverLimit) Color(0xFFFEE2E2) else Color(0xFFFFEDD5)
+                            val bannerTint = if (isOverLimit) Color(0xFFB91C1C) else Color(0xFF9A3412)
+                            val warningMsg = if (isOverLimit) {
+                                "FDA 400 mg limit reached (${uiState.totalCaffeineConsumedTodayMg.toInt()} mg today). Avoid extra caffeine."
+                            } else {
+                                "Approaching 400 mg FDA daily limit (${uiState.totalCaffeineConsumedTodayMg.toInt()} / 400 mg)."
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = bannerBg,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp)
+                                    .testTag("fda_caffeine_warning_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.WarningAmber,
+                                        contentDescription = "Caffeine Limit Warning",
+                                        tint = bannerTint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = warningMsg,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = bannerTint
+                                    )
+                                }
                             }
                         }
 
@@ -373,9 +558,18 @@ fun CaffeineHydrationScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(CAFFEINE_PRESETS) { preset ->
                                 FilledTonalButton(
-                                    onClick = { viewModel.logCaffeinePreset(preset) },
+                                    onClick = {
+                                        viewModel.logCaffeinePreset(preset)
+                                        showUndoSnackbar("Logged ${preset.name} (${preset.caffeineMg.toInt()} mg)") {
+                                            viewModel.undoLastCaffeine()
+                                        }
+                                    },
                                     shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White, contentColor = Color(0xFF78350F))
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = Color.White,
+                                        contentColor = Color(0xFF78350F)
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(preset.name, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -386,7 +580,8 @@ fun CaffeineHydrationScreen(
                             item {
                                 OutlinedButton(
                                     onClick = { showCustomCaffeineDialog = true },
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text("+ Custom")
                                 }
@@ -394,46 +589,100 @@ fun CaffeineHydrationScreen(
                         }
                     }
                 }
-            }
 
-            // Section 3: Today's Beverage History
-            if (uiState.caffeineLogs.isNotEmpty()) {
-                item {
+                // Section 3: Lab Reminders & Alerts
+                WellnessRemindersCard(
+                    settings = uiState.reminderSettings,
+                    cutoffHour = uiState.cutoffHour,
+                    cutoffMinute = uiState.cutoffMinute,
+                    isInCaffeineCutoffWindow = uiState.isInCaffeineCutoffWindow,
+                    onToggleHydration = { enabled ->
+                        if (enabled) {
+                            runWithNotificationPermission { viewModel.toggleHydrationReminder(true) }
+                        } else {
+                            viewModel.toggleHydrationReminder(false)
+                        }
+                    },
+                    onSelectInterval = { minutes -> viewModel.setHydrationInterval(minutes) },
+                    onEditActiveStartTime = { activeTimeDialogMode = ActiveTimeDialogMode.ACTIVE_START },
+                    onEditActiveEndTime = { activeTimeDialogMode = ActiveTimeDialogMode.ACTIVE_END },
+                    onOpenAddReminder = {
+                        runWithNotificationPermission { showAddReminderSheet = true }
+                    },
+                    onToggleCustomReminder = { id, enabled ->
+                        if (enabled) {
+                            runWithNotificationPermission { viewModel.toggleCustomReminder(id, true) }
+                        } else {
+                            viewModel.toggleCustomReminder(id, false)
+                        }
+                    },
+                    onDeleteCustomReminder = { id -> viewModel.deleteCustomReminder(id) },
+                    onToggleCaffeineCutoff = { enabled ->
+                        if (enabled) {
+                            runWithNotificationPermission { viewModel.toggleCaffeineCutoffAlert(true) }
+                        } else {
+                            viewModel.toggleCaffeineCutoffAlert(false)
+                        }
+                    },
+                    onEditBedtime = { activeTimeDialogMode = ActiveTimeDialogMode.BEDTIME }
+                )
+
+                // Section 4: Today's Beverage History
+                if (uiState.caffeineLogs.isNotEmpty()) {
                     Text(
-                        "Today's Caffeine Timeline",
+                        text = "Today's Caffeine Timeline",
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleSmall
                     )
-                }
 
-                val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
-                items(uiState.caffeineLogs.reversed()) { log ->
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(log.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text(
-                                    "${log.caffeineMg.toInt()} mg • Logged at ${timeFormat.format(Date(log.timestampMs))}",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = { viewModel.removeCaffeineEntry(log.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Gray, modifier = Modifier.size(20.dp))
+                    val timeFormat = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        uiState.caffeineLogs.reversed().forEach { log ->
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = log.name,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${log.caffeineMg.toInt()} mg • Logged at ${timeFormat.format(Date(log.timestampMs))}",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { viewModel.removeCaffeineEntry(log.id) }) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete",
+                                            tint = Color.Gray,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
+
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
@@ -469,6 +718,9 @@ fun CaffeineHydrationScreen(
                         viewModel.logCustomCaffeine(name, mg)
                         customDrinkName = ""
                         showCustomCaffeineDialog = false
+                        showUndoSnackbar("Logged $name (${mg.toInt()} mg)") {
+                            viewModel.undoLastCaffeine()
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SageGreen)
                 ) {
@@ -480,6 +732,74 @@ fun CaffeineHydrationScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showAddReminderSheet) {
+        AddWellnessReminderSheet(
+            onDismiss = { showAddReminderSheet = false },
+            onSave = { type, hour, minute, note, repeatDaily ->
+                viewModel.addCustomReminder(
+                    type = type,
+                    hour = hour,
+                    minute = minute,
+                    note = note,
+                    repeatDaily = repeatDaily
+                )
+                showAddReminderSheet = false
+            }
+        )
+    }
+
+    activeTimeDialogMode?.let { mode ->
+        val settings = uiState.reminderSettings
+        val (title, initHour, initMinute) = when (mode) {
+            ActiveTimeDialogMode.ACTIVE_START -> Triple(
+                "Active Lab Hours — Start",
+                settings.activeStartHour,
+                settings.activeStartMinute
+            )
+            ActiveTimeDialogMode.ACTIVE_END -> Triple(
+                "Active Lab Hours — End",
+                settings.activeEndHour,
+                settings.activeEndMinute
+            )
+            ActiveTimeDialogMode.BEDTIME -> Triple(
+                "Target Bedtime",
+                settings.bedtimeHour,
+                settings.bedtimeMinute
+            )
+        }
+        WellnessTimePickerDialog(
+            title = title,
+            initialHour = initHour,
+            initialMinute = initMinute,
+            onDismiss = { activeTimeDialogMode = null },
+            onConfirm = { h, m ->
+                when (mode) {
+                    ActiveTimeDialogMode.ACTIVE_START -> viewModel.setActiveStartTime(h, m)
+                    ActiveTimeDialogMode.ACTIVE_END -> viewModel.setActiveEndTime(h, m)
+                    ActiveTimeDialogMode.BEDTIME -> viewModel.setBedtime(h, m)
+                }
+                activeTimeDialogMode = null
+            }
+        )
+    }
+
+    if (showAudioGuideSheet) {
+        AudioGuidePlaceholderSheet(
+            title = "Audio Guide — Caffeine & Hydration",
+            toolName = "Bench Fluid Balance & Half-Life Kinetics",
+            accentColor = WaterCyan,
+            onDismiss = { showAudioGuideSheet = false }
+        )
+    }
+
+    if (showScienceSheet) {
+        ToolScienceSheet(
+            title = "Science Behind Caffeine & Hydration",
+            accentColor = CaffeineAmber,
+            onDismiss = { showScienceSheet = false }
         )
     }
 }

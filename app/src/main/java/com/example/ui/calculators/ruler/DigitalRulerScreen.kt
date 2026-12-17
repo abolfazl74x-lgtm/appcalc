@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -67,13 +68,20 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.MeasurementCanvasView
 import com.example.ui.components.MeasurementMode
 import com.example.ui.utils.ShareUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -111,6 +119,9 @@ fun DigitalRulerScreen(
     var customPixelsPerMm by remember { mutableStateOf<Float?>(null) }
     var showCalibrationDialog by remember { mutableStateOf(false) }
     var pendingCalibrationPixelDistance by remember { mutableStateOf(0f) }
+    var pendingCalibrationStart by remember { mutableStateOf<Offset?>(null) }
+    var pendingCalibrationEnd by remember { mutableStateOf<Offset?>(null) }
+    var scaleBarExclusionRect by remember { mutableStateOf<android.graphics.RectF?>(null) }
     var calibrationInputValue by remember { mutableStateOf("") }
 
     var isAxisLocked by remember { mutableStateOf(false) }
@@ -121,6 +132,8 @@ fun DigitalRulerScreen(
     // Particle detection and interactive tuning state
     var detectedParticles by remember { mutableStateOf<List<ParticleRecord>>(emptyList()) }
     var showParticleOverlay by remember { mutableStateOf(false) }
+    var showParticleIds by remember { mutableStateOf(true) }
+    var hasUserToggledShowIds by remember { mutableStateOf(false) }
     var isAnalyzingParticles by remember { mutableStateOf(false) }
     var showParticleSummaryDialog by remember { mutableStateOf(false) }
     var showCalibrationRequiredDialog by remember { mutableStateOf(false) }
@@ -132,8 +145,10 @@ fun DigitalRulerScreen(
                 minRadiusPx = 6f,
                 maxRadiusPx = 55f,
                 darknessThreshold = 128,
-                separationFactor = 0.72f,
-                circularityThreshold = 0.45f
+                separationFactor = 0.50f,
+                circularityThreshold = 0.55f,
+                excludeEdges = true,
+                detectBrightParticles = false
             )
         )
     }
@@ -142,33 +157,144 @@ fun DigitalRulerScreen(
     var isLassoModeActive by remember { mutableStateOf(false) }
     val lassoScreenPoints = remember { mutableStateListOf<Offset>() }
 
+    // Workspace persistence & non-destructive restoration state
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isRestoringWorkspace by remember { mutableStateOf(DigitalRulerWorkspaceStore.hasSavedProject(context)) }
+    var workspaceReadyToSave by remember { mutableStateOf(false) }
+    var userTriggeredTuningChange by remember { mutableIntStateOf(0) }
+    var showCloseProjectDialog by remember { mutableStateOf(false) }
+
+    fun buildWorkspaceSnapshot(): RulerWorkspaceState {
+        return RulerWorkspaceState(
+            hasActiveImage = backgroundImageBitmap != null,
+            imageFileName = DigitalRulerWorkspaceStore.ACTIVE_IMAGE_FILENAME,
+            selectedModeName = selectedMode.name,
+            imageRotation = imageRotation,
+            customPixelsPerMm = customPixelsPerMm,
+            selectedUnit = selectedUnit,
+            isAxisLocked = isAxisLocked,
+            isShiftModifierActive = isShiftModifierActive,
+            showParticleOverlay = showParticleOverlay,
+            isTuningPanelExpanded = isTuningPanelExpanded,
+            isTouchFixActive = isTouchFixActive,
+            isLassoModeActive = isLassoModeActive,
+            showParticleIds = showParticleIds,
+            hasUserToggledShowIds = hasUserToggledShowIds,
+            scaleBarExclusionZone = scaleBarExclusionRect?.let { listOf(it.left, it.top, it.right, it.bottom) },
+            tuningParams = tuningParams.toSaved(),
+            detectedParticles = detectedParticles.map { it.toSaved() }
+        )
+    }
+
+    fun clearProjectWorkspace() {
+        backgroundImageBitmap = null
+        customPixelsPerMm = null
+        detectedParticles = emptyList()
+        showParticleOverlay = false
+        isTuningPanelExpanded = false
+        isTouchFixActive = true
+        isLassoModeActive = false
+        lassoScreenPoints.clear()
+        showParticleIds = true
+        hasUserToggledShowIds = false
+        scaleBarExclusionRect = null
+        pendingCalibrationStart = null
+        pendingCalibrationEnd = null
+        pendingCalibrationPixelDistance = 0f
+        imageRotation = 0f
+        selectedMode = MeasurementMode.LINE
+        selectedUnit = "nm"
+        isAxisLocked = false
+        isShiftModifierActive = false
+        currentLengthMm = null
+        currentAreaMm2 = null
+        tuningParams = ParticleDetectionParams(
+            minRadiusPx = 6f,
+            maxRadiusPx = 55f,
+            darknessThreshold = 128,
+            separationFactor = 0.50f,
+            circularityThreshold = 0.55f,
+            excludeEdges = true,
+            detectBrightParticles = false
+        )
+        showCloseProjectDialog = false
+        CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+            DigitalRulerWorkspaceStore.clearWorkspace(context)
+        }
+        Toast.makeText(context, "Project closed", Toast.LENGTH_SHORT).show()
+    }
+
     fun loadSampleTemCluster() {
         val sampleBmp = ParticleAnalyzer.generateSampleTemBitmap()
         val otsu = ParticleAnalyzer.computeOtsuThreshold(sampleBmp)
         backgroundImageBitmap = sampleBmp
         customPixelsPerMm = 2.0f // 2 px per nm -> ~20-25 nm nanoparticles
         selectedUnit = "nm"
+        scaleBarExclusionRect = null
+        hasUserToggledShowIds = false
+        showParticleIds = true
         tuningParams = tuningParams.copy(
             minRadiusPx = 6f,
             maxRadiusPx = 50f,
-            darknessThreshold = otsu
+            darknessThreshold = otsu,
+            separationFactor = 0.50f,
+            circularityThreshold = 0.55f,
+            excludeEdges = true,
+            detectBrightParticles = false,
+            exclusionZones = emptyList()
         )
         showParticleOverlay = true
         isTuningPanelExpanded = true
         isTouchFixActive = true
-    }
-
-    LaunchedEffect(initialAutoMeasure) {
-        if (initialAutoMeasure && backgroundImageBitmap == null) {
-            loadSampleTemCluster()
+        userTriggeredTuningChange++
+        CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+            DigitalRulerWorkspaceStore.saveWorkingImage(context, sampleBmp)
         }
     }
 
-    // Real-time re-detection whenever tuning sliders change while Auto Measure / Overlay is active
-    LaunchedEffect(tuningParams, backgroundImageBitmap, customPixelsPerMm, showParticleOverlay) {
+    // Restore saved project on open; only load sample cluster if no saved project exists
+    LaunchedEffect(Unit) {
+        var restored = false
+        val saved = DigitalRulerWorkspaceStore.loadProject(context)
+        if (saved != null && saved.hasActiveImage) {
+            val savedBmp = DigitalRulerWorkspaceStore.loadWorkingImage(context, saved.imageFileName)
+            if (savedBmp != null) {
+                backgroundImageBitmap = savedBmp
+                selectedMode = runCatching { MeasurementMode.valueOf(saved.selectedModeName) }
+                    .getOrDefault(MeasurementMode.LINE)
+                imageRotation = saved.imageRotation
+                customPixelsPerMm = saved.customPixelsPerMm
+                selectedUnit = saved.selectedUnit.ifBlank { "nm" }
+                isAxisLocked = saved.isAxisLocked
+                isShiftModifierActive = saved.isShiftModifierActive
+                showParticleOverlay = saved.showParticleOverlay
+                isTuningPanelExpanded = saved.isTuningPanelExpanded
+                isTouchFixActive = saved.isTouchFixActive
+                isLassoModeActive = saved.isLassoModeActive
+                showParticleIds = saved.showParticleIds
+                hasUserToggledShowIds = saved.hasUserToggledShowIds
+                scaleBarExclusionRect = saved.scaleBarExclusionZone
+                    ?.takeIf { it.size >= 4 }
+                    ?.let { android.graphics.RectF(it[0], it[1], it[2], it[3]) }
+                tuningParams = saved.tuningParams.toDomain()
+                detectedParticles = saved.detectedParticles.map { it.toDomain() }
+                restored = true
+            }
+        }
+        if (!restored && initialAutoMeasure && backgroundImageBitmap == null) {
+            loadSampleTemCluster()
+        }
+        isRestoringWorkspace = false
+        workspaceReadyToSave = true
+    }
+
+    // Debounced real-time re-detection ONLY when user explicitly modifies tuning sliders/toggles
+    LaunchedEffect(userTriggeredTuningChange) {
+        if (userTriggeredTuningChange <= 0) return@LaunchedEffect
         val bmp = backgroundImageBitmap
         val ppu = customPixelsPerMm
         if (showParticleOverlay && bmp != null && ppu != null && ppu > 0f) {
+            kotlinx.coroutines.delay(140)
             isAnalyzingParticles = true
             val autoResults = ParticleAnalyzer.autoDetectParticles(
                 bitmap = bmp,
@@ -180,8 +306,57 @@ fun DigitalRulerScreen(
                 val diameterNm = (2.0 * sqrt(areaNm2 / PI)).toFloat()
                 manual.copy(diameterRealWorld = diameterNm)
             }
-            detectedParticles = autoResults + manualAdditions
+            val combined = autoResults + manualAdditions
+            detectedParticles = combined
+            if (!hasUserToggledShowIds) {
+                showParticleIds = combined.size <= 30
+            }
             isAnalyzingParticles = false
+        }
+    }
+
+    // Continuous 300ms debounced auto-save of project state
+    val currentSnapshot by rememberUpdatedState(buildWorkspaceSnapshot())
+    val currentReady by rememberUpdatedState(workspaceReadyToSave)
+    val currentBitmap by rememberUpdatedState(backgroundImageBitmap)
+
+    LaunchedEffect(workspaceReadyToSave, currentSnapshot) {
+        if (!workspaceReadyToSave) return@LaunchedEffect
+        kotlinx.coroutines.delay(300)
+        if (currentSnapshot.hasActiveImage) {
+            DigitalRulerWorkspaceStore.saveProject(context, currentSnapshot)
+        }
+    }
+
+    // Immediate lifecycle persistence on pause/stop/dispose
+    DisposableEffect(lifecycleOwner) {
+        val saveImmediately: () -> Unit = {
+            if (currentReady && currentSnapshot.hasActiveImage) {
+                val snap = currentSnapshot
+                val bmp = currentBitmap
+                CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                    if (bmp != null) {
+                        val imgFile = java.io.File(
+                            DigitalRulerWorkspaceStore.workspaceDir(context),
+                            DigitalRulerWorkspaceStore.ACTIVE_IMAGE_FILENAME
+                        )
+                        if (!imgFile.exists()) {
+                            DigitalRulerWorkspaceStore.saveWorkingImageSync(context, bmp)
+                        }
+                    }
+                    DigitalRulerWorkspaceStore.saveProjectSync(context, snap)
+                }
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                saveImmediately()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            saveImmediately()
         }
     }
 
@@ -205,11 +380,26 @@ fun DigitalRulerScreen(
                 val argbBmp = bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
                 backgroundImageBitmap = argbBmp
                 val otsu = ParticleAnalyzer.computeOtsuThreshold(argbBmp)
-                tuningParams = tuningParams.copy(darknessThreshold = otsu)
+                customPixelsPerMm = null
+                scaleBarExclusionRect = null
+                pendingCalibrationStart = null
+                pendingCalibrationEnd = null
+                pendingCalibrationPixelDistance = 0f
+                hasUserToggledShowIds = false
+                showParticleIds = true
+                tuningParams = tuningParams.copy(
+                    darknessThreshold = otsu,
+                    exclusionZones = emptyList()
+                )
                 selectedMode = MeasurementMode.CALIBRATE
                 // Reset particles for new image
                 detectedParticles = emptyList()
                 showParticleOverlay = false
+                val newSnapshot = buildWorkspaceSnapshot()
+                CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                    DigitalRulerWorkspaceStore.saveWorkingImageSync(context, argbBmp)
+                    DigitalRulerWorkspaceStore.saveProjectSync(context, newSnapshot)
+                }
             }
         }
     )
@@ -247,6 +437,9 @@ fun DigitalRulerScreen(
                 params = tuningParams
             )
             detectedParticles = results
+            if (!hasUserToggledShowIds) {
+                showParticleIds = results.size <= 30
+            }
             showParticleOverlay = true
             isTuningPanelExpanded = true
             isTouchFixActive = true
@@ -312,6 +505,47 @@ fun DigitalRulerScreen(
                         val trueBitmapLineLength = screenLineLength * imageScaleRatio
                         val pxPerNm = trueBitmapLineLength / inputtedNanometers
                         customPixelsPerMm = pxPerNm
+
+                        // Auto-exclude the calibrated scale bar + adjacent text label from particle detection
+                        val pStart = pendingCalibrationStart
+                        val pEnd = pendingCalibrationEnd
+                        if (bitmap != null && pStart != null && pEnd != null && canvasViewSize.width > 0 && canvasViewSize.height > 0) {
+                            val viewWidth = canvasViewSize.width.toFloat()
+                            val viewHeight = canvasViewSize.height.toFloat()
+                            val bmpWidth = bitmap.width.toFloat()
+                            val bmpHeight = bitmap.height.toFloat()
+                            val rotatedBmpWidth = if (imageRotation % 180f != 0f) bmpHeight else bmpWidth
+                            val rotatedBmpHeight = if (imageRotation % 180f != 0f) bmpWidth else bmpHeight
+                            if (rotatedBmpWidth > 0f && rotatedBmpHeight > 0f) {
+                                val fitScale = min(viewWidth / rotatedBmpWidth, viewHeight / rotatedBmpHeight)
+                                val rotRad = Math.toRadians(imageRotation.toDouble())
+                                val cosRot = cos(rotRad).toFloat()
+                                val sinRot = sin(rotRad).toFloat()
+                                fun screenToBmp(pt: Offset): Offset {
+                                    val rx = (pt.x - viewWidth / 2f) / fitScale
+                                    val ry = (pt.y - viewHeight / 2f) / fitScale
+                                    val dx0 = rx * cosRot + ry * sinRot
+                                    val dy0 = -rx * sinRot + ry * cosRot
+                                    return Offset(
+                                        x = (dx0 + bmpWidth / 2f).coerceIn(0f, bmpWidth),
+                                        y = (dy0 + bmpHeight / 2f).coerceIn(0f, bmpHeight)
+                                    )
+                                }
+                                val b0 = screenToBmp(pStart)
+                                val b1 = screenToBmp(pEnd)
+                                val lineLenBmp = hypot(b1.x - b0.x, b1.y - b0.y)
+                                val padX = max(28f, lineLenBmp * 0.14f)
+                                val padY = max(44f, lineLenBmp * 0.30f)
+                                val exclRect = android.graphics.RectF(
+                                    (min(b0.x, b1.x) - padX).coerceIn(0f, bmpWidth),
+                                    (min(b0.y, b1.y) - padY).coerceIn(0f, bmpHeight),
+                                    (max(b0.x, b1.x) + padX).coerceIn(0f, bmpWidth),
+                                    (max(b0.y, b1.y) + padY).coerceIn(0f, bmpHeight)
+                                )
+                                scaleBarExclusionRect = exclRect
+                                tuningParams = tuningParams.copy(exclusionZones = listOf(exclRect))
+                            }
+                        }
 
                         if (detectedParticles.isNotEmpty()) {
                             detectedParticles = detectedParticles.map { p ->
@@ -460,10 +694,39 @@ fun DigitalRulerScreen(
         )
     }
 
+    // Close Project Confirmation Dialog
+    if (showCloseProjectDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloseProjectDialog = false },
+            icon = { Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Close Current Project?") },
+            text = { Text("Close current project? Unexported measurements will be cleared.") },
+            confirmButton = {
+                Button(
+                    onClick = { clearProjectWorkspace() },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Close Project")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloseProjectDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Digital Ruler & CV") },
+                title = {
+                    Text(
+                        text = "Digital Ruler & Particle Size",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -476,6 +739,14 @@ fun DigitalRulerScreen(
                         )
                     }) {
                         Icon(Icons.Default.AddAPhoto, contentDescription = "Load Image")
+                    }
+                    if (isImageLoaded) {
+                        IconButton(
+                            onClick = { showCloseProjectDialog = true },
+                            modifier = Modifier.testTag("btn_close_workspace")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close Project")
+                        }
                     }
                     if (selectedMode == MeasurementMode.MASK_ERASER) {
                         IconButton(onClick = { resetMaskTrigger++ }) {
@@ -559,6 +830,21 @@ fun DigitalRulerScreen(
                                     Icon(Icons.Default.Share, contentDescription = null)
                                 }
                             )
+
+                            if (isImageLoaded) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Close Project / Clear Workspace") },
+                                    onClick = {
+                                        showExportMenu = false
+                                        showCloseProjectDialog = true
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    },
+                                    modifier = Modifier.testTag("menu_close_workspace")
+                                )
+                            }
                         }
                     }
                 }
@@ -570,6 +856,9 @@ fun DigitalRulerScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (isRestoringWorkspace) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
             // Mode and Quick Actions Row
             Row(
                 modifier = Modifier
@@ -764,6 +1053,10 @@ fun DigitalRulerScreen(
                                 onCalibrationLineDrawn = { pixelDistance ->
                                     pendingCalibrationPixelDistance = pixelDistance
                                 }
+                                onCalibrationLineCoords = { sx, sy, ex, ey ->
+                                    pendingCalibrationStart = Offset(sx, sy)
+                                    pendingCalibrationEnd = Offset(ex, ey)
+                                }
                             }
                         },
                         update = { view ->
@@ -777,6 +1070,13 @@ fun DigitalRulerScreen(
                             view.onMeasurementUpdated = { length, area ->
                                 currentLengthMm = length
                                 currentAreaMm2 = area
+                            }
+                            view.onCalibrationLineDrawn = { pixelDistance ->
+                                pendingCalibrationPixelDistance = pixelDistance
+                            }
+                            view.onCalibrationLineCoords = { sx, sy, ex, ey ->
+                                pendingCalibrationStart = Offset(sx, sy)
+                                pendingCalibrationEnd = Offset(ex, ey)
                             }
                             if (view.lastMaskResetTrigger != resetMaskTrigger) {
                                 view.resetMaskArea()
@@ -1016,12 +1316,13 @@ fun DigitalRulerScreen(
                             )
                         }
 
-                        val textPaint = android.graphics.Paint().apply {
+                        val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                             color = android.graphics.Color.WHITE
-                            textSize = 26f
                             isFakeBoldText = true
                             setShadowLayer(4f, 0f, 0f, android.graphics.Color.BLACK)
                         }
+                        val minIdPx = 9.sp.toPx()
+                        val maxIdPx = 12.sp.toPx()
 
                         detectedParticles.forEach { particle ->
                             val centerScreen = bmpToScreen(particle.x, particle.y)
@@ -1050,7 +1351,7 @@ fun DigitalRulerScreen(
                                     path = contourPath,
                                     color = outlineColor,
                                     style = Stroke(
-                                        width = 2.dp.toPx(),
+                                        width = if (detectedParticles.size > 40) 1.4.dp.toPx() else 2.dp.toPx(),
                                         cap = StrokeCap.Round,
                                         join = StrokeJoin.Round,
                                         pathEffect = if (particle.isManual) PathEffect.dashPathEffect(floatArrayOf(12f, 6f), 0f) else null
@@ -1062,27 +1363,42 @@ fun DigitalRulerScreen(
                                     center = centerScreen,
                                     radius = screenRadius,
                                     style = Stroke(
-                                        width = 2.dp.toPx(),
+                                        width = if (detectedParticles.size > 40) 1.4.dp.toPx() else 2.dp.toPx(),
                                         pathEffect = if (particle.isManual) PathEffect.dashPathEffect(floatArrayOf(12f, 6f), 0f) else null
                                     )
                                 )
                             }
 
-                            // Centroid dot
+                            // Centroid dot (compact when IDs are hidden or particles are dense)
                             drawCircle(
                                 color = centerColor,
                                 center = centerScreen,
-                                radius = 2.5.dp.toPx()
+                                radius = if (showParticleIds) 2.2.dp.toPx() else 1.8.dp.toPx()
                             )
 
-                            // Label
-                            val labelText = if (particle.isManual) "#${particle.id}M" else "#${particle.id}"
-                            drawContext.canvas.nativeCanvas.drawText(
-                                labelText,
-                                centerScreen.x + screenRadius + 4f,
-                                centerScreen.y + 8f,
-                                textPaint
-                            )
+                            // Decluttered scaled #ID label (hidden by default on dense images N > 30 unless toggled)
+                            if (showParticleIds) {
+                                val scaledPx = (screenRadius * 0.7f).coerceIn(minIdPx, maxIdPx)
+                                textPaint.textSize = scaledPx
+                                val labelText = if (particle.isManual) "#${particle.id}M" else "#${particle.id}"
+                                if (screenRadius >= 14.dp.toPx()) {
+                                    textPaint.textAlign = android.graphics.Paint.Align.CENTER
+                                    drawContext.canvas.nativeCanvas.drawText(
+                                        labelText,
+                                        centerScreen.x,
+                                        centerScreen.y + scaledPx * 0.35f,
+                                        textPaint
+                                    )
+                                } else {
+                                    textPaint.textAlign = android.graphics.Paint.Align.LEFT
+                                    drawContext.canvas.nativeCanvas.drawText(
+                                        labelText,
+                                        centerScreen.x + screenRadius + 3f,
+                                        centerScreen.y + scaledPx * 0.35f,
+                                        textPaint
+                                    )
+                                }
+                            }
                         }
 
                         // Draw active Freehand Lasso path while the user is dragging a closed loop
@@ -1108,44 +1424,6 @@ fun DigitalRulerScreen(
                                     join = StrokeJoin.Round,
                                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f), 0f)
                                 )
-                            )
-                        }
-                    }
-                }
-
-                // Floating Banner when Freehand Lasso or Touch Correction is active
-                if (showParticleOverlay && (isLassoModeActive || isTouchFixActive)) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 10.dp),
-                        shape = MaterialTheme.shapes.small,
-                        color = if (isLassoModeActive) {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f)
-                        } else {
-                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.95f)
-                        },
-                        shadowElevation = 4.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isLassoModeActive) Icons.Default.Gesture else Icons.Default.TouchApp,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = if (isLassoModeActive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            Text(
-                                text = if (isLassoModeActive) {
-                                    "Freehand Lasso: Draw closed loop around particle"
-                                } else {
-                                    "Tap contour to delete • Tap empty spot to add"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isLassoModeActive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                     }
@@ -1219,11 +1497,13 @@ fun DigitalRulerScreen(
                     params = tuningParams,
                     onParamsChange = { updated ->
                         tuningParams = updated
+                        userTriggeredTuningChange++
                     },
                     onAutoOtsu = {
                         backgroundImageBitmap?.let { bmp ->
                             val otsu = ParticleAnalyzer.computeOtsuThreshold(bmp)
                             tuningParams = tuningParams.copy(darknessThreshold = otsu)
+                            userTriggeredTuningChange++
                         }
                     },
                     isExpanded = isTuningPanelExpanded,
@@ -1235,14 +1515,26 @@ fun DigitalRulerScreen(
                             minRadiusPx = 6f,
                             maxRadiusPx = 55f,
                             darknessThreshold = otsu,
-                            separationFactor = 0.72f,
-                            circularityThreshold = 0.45f
+                            separationFactor = 0.50f,
+                            circularityThreshold = 0.55f,
+                            excludeEdges = true,
+                            detectBrightParticles = false,
+                            exclusionZones = scaleBarExclusionRect?.let { listOf(it) } ?: emptyList()
                         )
+                        userTriggeredTuningChange++
                     },
                     isTouchFixActive = isTouchFixActive,
                     onToggleTouchFix = {
                         isTouchFixActive = !isTouchFixActive
-                        if (isTouchFixActive) showParticleOverlay = true
+                        if (isTouchFixActive) {
+                            isLassoModeActive = false
+                            showParticleOverlay = true
+                        }
+                    },
+                    showParticleIds = showParticleIds,
+                    onToggleShowIds = {
+                        hasUserToggledShowIds = true
+                        showParticleIds = !showParticleIds
                     },
                     summary = liveSummary,
                     unit = selectedUnit,
@@ -1256,10 +1548,6 @@ fun DigitalRulerScreen(
 
 /**
  * Compact, collapsible real-time parameter tuning panel for nanoparticle auto-detection.
- * Includes:
- * 1. Darkness Threshold (Slider: 0f..255f)
- * 2. Particle Diameter Filter (RangeSlider: Min to Max Size)
- * 3. Cluster Separation / Circularity (Slider: 0.1f..1.0f)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1273,6 +1561,8 @@ fun ParticleTuningPanel(
     onResetDefaults: () -> Unit,
     isTouchFixActive: Boolean,
     onToggleTouchFix: () -> Unit,
+    showParticleIds: Boolean,
+    onToggleShowIds: () -> Unit,
     summary: ParticleAnalysisSummary,
     unit: String,
     pixelsPerUnit: Float?,
@@ -1281,11 +1571,11 @@ fun ParticleTuningPanel(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)),
         shape = MaterialTheme.shapes.medium
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             // Header Bar with Live Mean ± SD Statistics
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1306,7 +1596,9 @@ fun ParticleTuningPanel(
                         Text(
                             text = "Real-Time CV Tuning",
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Badge(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1320,7 +1612,9 @@ fun ParticleTuningPanel(
                             text = "Mean: ${"%.2f".format(summary.meanDiameter)} ± ${"%.2f".format(summary.stdDevDiameter)} $unit",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1328,29 +1622,27 @@ fun ParticleTuningPanel(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onReDetect,
-                        enabled = !isAnalyzing,
-                        modifier = Modifier.size(36.dp)
+                        enabled = !isAnalyzing
                     ) {
                         Icon(
                             Icons.Default.Refresh,
                             contentDescription = "Re-detect",
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(
-                        onClick = onToggleExpand,
-                        modifier = Modifier.size(36.dp)
+                        onClick = onToggleExpand
                     ) {
                         Icon(
                             imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                             contentDescription = if (isExpanded) "Collapse" else "Expand",
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
             }
 
-            // Expandable Real-Time Sliders & Controls
+            // Expandable Real-Time Sliders & Controls (Height-capped and scrollable so canvas stays large)
             AnimatedVisibility(
                 visible = isExpanded,
                 enter = expandVertically() + fadeIn(),
@@ -1359,12 +1651,64 @@ fun ParticleTuningPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                    // 1. Darkness Threshold (Slider: 0f..255f)
+                    // Quick Mode & Display Chips: TEM/SEM Polarity, Exclude Edges, Show IDs
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = params.detectBrightParticles,
+                            onClick = {
+                                onParamsChange(params.copy(detectBrightParticles = !params.detectBrightParticles))
+                            },
+                            label = {
+                                Text(
+                                    text = if (params.detectBrightParticles) "SEM (Bright)" else "TEM (Dark)",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = params.excludeEdges,
+                            onClick = {
+                                onParamsChange(params.copy(excludeEdges = !params.excludeEdges))
+                            },
+                            label = {
+                                Text(
+                                    text = "Exclude Edges",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = showParticleIds,
+                            onClick = onToggleShowIds,
+                            label = {
+                                Text(
+                                    text = "Show IDs",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        )
+                    }
+
+                    // 1. Intensity Threshold (Darkness for TEM / Brightness for SEM: 0f..255f)
                     val currentDarkness = (params.darknessThreshold ?: 128).coerceIn(0, 255)
                     Column {
                         Row(
@@ -1373,16 +1717,21 @@ fun ParticleTuningPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Darkness Threshold: $currentDarkness / 255",
+                                text = if (params.detectBrightParticles) {
+                                    "Brightness Threshold: $currentDarkness / 255"
+                                } else {
+                                    "Darkness Threshold: $currentDarkness / 255"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                             TextButton(
                                 onClick = onAutoOtsu,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.height(26.dp)
+                                modifier = Modifier.heightIn(min = 32.dp)
                             ) {
-                                Text("Auto Otsu", style = MaterialTheme.typography.labelSmall)
+                                Text("Auto Otsu", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
                         }
                         Slider(
@@ -1399,22 +1748,27 @@ fun ParticleTuningPanel(
                     val minDiaPx = (params.minRadiusPx * 2f).coerceIn(4f, 200f)
                     val maxDiaPx = (params.maxRadiusPx * 2f).coerceIn(minDiaPx + 2f, 240f)
                     val physicalRangeLabel = if (pixelsPerUnit != null && pixelsPerUnit > 0f) {
-                        " (${"%.1f".format(minDiaPx / pixelsPerUnit)}–${"%.1f".format(maxDiaPx / pixelsPerUnit)} $unit)"
-                    } else ""
+                        "${"%.1f".format(minDiaPx / pixelsPerUnit)}–${"%.1f".format(maxDiaPx / pixelsPerUnit)} $unit"
+                    } else {
+                        "Min–Max Filter"
+                    }
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Particle Diameter: ${minDiaPx.toInt()}–${maxDiaPx.toInt()} px$physicalRangeLabel",
+                                text = "Particle Diameter: ${minDiaPx.toInt()}–${maxDiaPx.toInt()} px",
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                             Text(
-                                text = "Min / Max Filter",
+                                text = physicalRangeLabel,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
                         RangeSlider(
@@ -1434,40 +1788,71 @@ fun ParticleTuningPanel(
                         )
                     }
 
-                    // 3. Cluster Separation (ImageJ EDM Peak Threshold Slider: 0.1f..0.9f)
+                    // 3. Cluster Separation (0.1f..0.9f)
                     val clusterSeparationVal = params.separationFactor.coerceIn(0.1f, 0.9f)
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "Cluster Separation: ${"%.2f".format(clusterSeparationVal)}",
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                             Text(
-                                text = "0.1 (Aggressive) – 0.9 (Strict)",
+                                text = "0.1 (Split) – 0.9 (Merge)",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
                         Slider(
                             value = clusterSeparationVal,
                             onValueChange = { v ->
                                 val coerced = v.coerceIn(0.1f, 0.9f)
-                                onParamsChange(
-                                    params.copy(
-                                        separationFactor = coerced
-                                    )
-                                )
+                                onParamsChange(params.copy(separationFactor = coerced))
                             },
                             valueRange = 0.1f..0.9f,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
 
-                    // Action buttons row
+                    // 4. Circularity Filter (0.20f..0.90f)
+                    val circularityVal = params.circularityThreshold.coerceIn(0.20f, 0.90f)
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Circularity Filter: ${"%.2f".format(circularityVal)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "0.2 (Irregular) – 0.9 (Round)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        Slider(
+                            value = circularityVal,
+                            onValueChange = { v ->
+                                val coerced = v.coerceIn(0.20f, 0.90f)
+                                onParamsChange(params.copy(circularityThreshold = coerced))
+                            },
+                            valueRange = 0.20f..0.90f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Compact single-line Action buttons row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1475,16 +1860,31 @@ fun ParticleTuningPanel(
                     ) {
                         OutlinedButton(
                             onClick = onResetDefaults,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Text("Reset Defaults", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             FilterChip(
                                 selected = isTouchFixActive,
                                 onClick = onToggleTouchFix,
-                                label = { Text("Tap-to-Edit", fontSize = 12.sp) },
+                                label = {
+                                    Text(
+                                        text = "Tap Edit",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
                                 leadingIcon = {
                                     Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(14.dp))
                                 }
@@ -1493,11 +1893,16 @@ fun ParticleTuningPanel(
                             Button(
                                 onClick = onReDetect,
                                 enabled = !isAnalyzing,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Re-detect", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = "Detect",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }

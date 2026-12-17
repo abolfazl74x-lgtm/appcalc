@@ -346,8 +346,18 @@ class ThemePreferencesRepository private constructor(context: Context) {
         private var INSTANCE: ThemePreferencesRepository? = null
 
         fun getInstance(context: Context): ThemePreferencesRepository {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: ThemePreferencesRepository(context.applicationContext).also { INSTANCE = it }
+            val appCtx = context.applicationContext
+            val existing = INSTANCE
+            if (existing != null && existing.appContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val current = INSTANCE
+                if (current != null && current.appContext === appCtx) {
+                    current
+                } else {
+                    ThemePreferencesRepository(appCtx).also { INSTANCE = it }
+                }
             }
         }
     }

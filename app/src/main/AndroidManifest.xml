@@ -66,6 +66,14 @@
             android:name=".ui.calculators.multitimer.TimerAlarmReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".ui.wellness.tracker.WellnessReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".ui.wellness.ergonomics.StretchReminderReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -163,4 +163,106 @@ class ParticleAnalyzerTest {
         assertTrue(csv.contains("Manual"))
         assertTrue(csv.contains("Total Count: 2"))
     }
+
+    @Test
+    fun testBrightSemParticlesDetection() = runBlocking {
+        val width = 200
+        val height = 200
+        val darkBg = Color.rgb(25, 25, 25)
+        val brightParticle = Color.rgb(235, 235, 235)
+
+        val bitmap = createSyntheticTestBitmap(width, height, darkBg) { bmp ->
+            drawDisk(bmp, 60, 100, 18, brightParticle)
+            drawDisk(bmp, 140, 100, 22, brightParticle)
+        }
+
+        val detected = ParticleAnalyzer.autoDetectParticles(
+            bitmap = bitmap,
+            pixelsPerUnit = 2.0f,
+            params = ParticleDetectionParams(
+                minRadiusPx = 6f,
+                maxRadiusPx = 50f,
+                detectBrightParticles = true,
+                circularityThreshold = 0.50f
+            )
+        )
+
+        assertEquals("Should detect both bright SEM particles", 2, detected.size)
+    }
+
+    @Test
+    fun testLargeAgglomerateDoesNotSuppressSmallParticles() = runBlocking {
+        val width = 400
+        val height = 400
+        val darkColor = Color.rgb(25, 25, 25)
+        val whiteColor = Color.rgb(245, 245, 245)
+
+        val bitmap = createSyntheticTestBitmap(width, height, whiteColor) { bmp ->
+            // Huge agglomerate of radius 80
+            drawDisk(bmp, 140, 200, 80, darkColor)
+            // Nearby small particles of radius 15
+            drawDisk(bmp, 300, 120, 15, darkColor)
+            drawDisk(bmp, 310, 280, 15, darkColor)
+        }
+
+        val detected = ParticleAnalyzer.autoDetectParticles(
+            bitmap = bitmap,
+            pixelsPerUnit = 1.0f,
+            params = ParticleDetectionParams(
+                minRadiusPx = 6f,
+                maxRadiusPx = 100f,
+                separationFactor = 0.50f,
+                circularityThreshold = 0.50f
+            )
+        )
+
+        assertEquals("Large r=80 disk and both small r=15 particles must all be detected", 3, detected.size)
+        assertTrue("Small particle near (300,120) must be detected", detected.any { it.x > 270f && it.y < 160f })
+        assertTrue("Small particle near (310,280) must be detected", detected.any { it.x > 270f && it.y > 240f })
+    }
+
+    @Test
+    fun testExcludeEdgesAndScaleBarZone() = runBlocking {
+        val width = 240
+        val height = 240
+        val darkColor = Color.rgb(20, 20, 20)
+        val whiteColor = Color.rgb(245, 245, 245)
+
+        val bitmap = createSyntheticTestBitmap(width, height, whiteColor) { bmp ->
+            // Interior valid particle
+            drawDisk(bmp, 120, 100, 18, darkColor)
+            // Half-cut edge particle touching left border
+            drawDisk(bmp, 8, 120, 18, darkColor)
+            // Particle inside scale-bar exclusion zone
+            drawDisk(bmp, 180, 200, 16, darkColor)
+        }
+
+        val exclZone = android.graphics.RectF(150f, 175f, 220f, 225f)
+        val detectedExcluded = ParticleAnalyzer.autoDetectParticles(
+            bitmap = bitmap,
+            pixelsPerUnit = 1.0f,
+            params = ParticleDetectionParams(
+                minRadiusPx = 6f,
+                maxRadiusPx = 50f,
+                excludeEdges = true,
+                exclusionZones = listOf(exclZone),
+                circularityThreshold = 0.50f
+            )
+        )
+        assertEquals("Only the single interior particle should remain", 1, detectedExcluded.size)
+        assertTrue(detectedExcluded[0].x in 110f..130f)
+
+        val detectedWithEdges = ParticleAnalyzer.autoDetectParticles(
+            bitmap = bitmap,
+            pixelsPerUnit = 1.0f,
+            params = ParticleDetectionParams(
+                minRadiusPx = 6f,
+                maxRadiusPx = 50f,
+                excludeEdges = false,
+                exclusionZones = listOf(exclZone),
+                circularityThreshold = 0.50f
+            )
+        )
+        assertEquals("Edge particle should be included when excludeEdges=false", 2, detectedWithEdges.size)
+    }
 }

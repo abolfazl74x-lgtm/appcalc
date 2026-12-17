@@ -975,34 +975,34 @@ val categories = listOf(
         color = Color(0xFFE2EFE9),
         calculators = listOf(
             CalculatorItem(
-                name = "Lab Pomodoro & Incubation Sync",
+                name = "Lab Pomodoro",
                 route = "lab_pomodoro",
                 icon = Icons.Default.Timer,
                 subtitle = "Sync focus sprints with bench incubation steps"
             ),
             CalculatorItem(
-                name = "Researcher Caffeine & Hydration Tracker",
+                name = "Caffeine & Hydration",
                 route = "caffeine_hydration",
                 icon = Icons.Default.WaterDrop,
                 subtitle = "Fluid balance, caffeine half-life & sleep readiness"
             ),
             CalculatorItem(
-                name = "Pipetting & Microscope Stretch Coach",
+                name = "Stretch Coach & Ergonomics",
                 route = "ergonomics_stretch",
                 icon = Icons.Default.AccessibilityNew,
                 subtitle = "Guided ergonomics for RSI, carpal tunnel & neck strain"
             ),
             CalculatorItem(
-                name = "Ambient Soundscapes & Focus Beats",
+                name = "Ambient Soundscapes & Focus",
                 route = "ambient_soundscapes",
                 icon = Icons.Default.GraphicEq,
                 subtitle = "Binaural beats & fume hood acoustic masking"
             ),
             CalculatorItem(
-                name = "LabFlow: The Apparatus Architect",
+                name = "LabFlow",
                 route = "lab_flow",
                 icon = Icons.Default.Science,
-                subtitle = "Glassware puzzle, fluid dynamics & daily synthesis challenge"
+                subtitle = "Glassware synthesis puzzle & fluid flow challenge"
             ),
             CalculatorItem(
                 name = "CipherLab: Fact Architect",

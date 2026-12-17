@@ -1,12 +1,15 @@
 package com.example.ui.wellness.tracker
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.pow
 
 data class CaffeineLogEntry(
     val id: Long = System.currentTimeMillis(),
@@ -49,25 +52,57 @@ data class CaffeineHydrationUiState(
     val totalCaffeineConsumedTodayMg: Double = 120.0,
     val activeSystemicCaffeineMg: Double = 68.9,
     val sleepReadinessHoursRemaining: Double = 0.0,
-    val fdaSafetyLimitMg: Double = 400.0
+    val fdaSafetyLimitMg: Double = 400.0,
+
+    // Lab Reminders & Alerts
+    val reminderSettings: WellnessReminderSettings = WellnessReminderSettings(),
+    val cutoffHour: Int = 18,
+    val cutoffMinute: Int = 0,
+    val isInCaffeineCutoffWindow: Boolean = false
 )
 
-class CaffeineHydrationViewModel : ViewModel() {
+class CaffeineHydrationViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private val storage = WellnessReminderStorage(appContext)
 
     private val _uiState = MutableStateFlow(CaffeineHydrationUiState())
     val uiState: StateFlow<CaffeineHydrationUiState> = _uiState.asStateFlow()
 
     init {
+        WellnessReminderScheduler.ensureNotificationChannel(appContext)
+        val savedSettings = storage.loadReminderSettings()
+        val savedSnapshot = storage.loadTodaySnapshot()
+
+        _uiState.update { current ->
+            val withSnapshot = if (savedSnapshot != null) {
+                current.copy(
+                    waterIntakeMl = savedSnapshot.waterIntakeMl,
+                    waterHistory = savedSnapshot.waterHistory,
+                    caffeineLogs = savedSnapshot.caffeineLogs
+                )
+            } else {
+                current
+            }
+            withSnapshot.copy(reminderSettings = savedSettings)
+        }
         recalculateCaffeineMetrics()
+        refreshCutoffWindowState()
+        WellnessReminderScheduler.syncAllSchedules(appContext, savedSettings)
     }
 
+    // =========================================================================
     // Hydration Actions
+    // =========================================================================
+
     fun addWater(amountMl: Int) {
+        if (amountMl <= 0) return
         _uiState.update { current ->
             val nextIntake = current.waterIntakeMl + amountMl
             val nextHistory = current.waterHistory + amountMl
             current.copy(waterIntakeMl = nextIntake, waterHistory = nextHistory)
         }
+        persistTodaySnapshot()
     }
 
     fun undoLastWater() {
@@ -81,6 +116,7 @@ class CaffeineHydrationViewModel : ViewModel() {
                 current
             }
         }
+        persistTodaySnapshot()
     }
 
     fun setWaterGoal(goalMl: Int) {
@@ -89,15 +125,20 @@ class CaffeineHydrationViewModel : ViewModel() {
 
     fun resetWater() {
         _uiState.update { it.copy(waterIntakeMl = 0, waterHistory = emptyList()) }
+        persistTodaySnapshot()
     }
 
+    // =========================================================================
     // Caffeine Actions
+    // =========================================================================
+
     fun logCaffeinePreset(preset: CaffeinePreset) {
         logCustomCaffeine(preset.name, preset.caffeineMg)
     }
 
     fun logCustomCaffeine(name: String, mg: Double) {
         val entry = CaffeineLogEntry(
+            id = System.currentTimeMillis(),
             name = name,
             caffeineMg = mg,
             timestampMs = System.currentTimeMillis()
@@ -106,6 +147,19 @@ class CaffeineHydrationViewModel : ViewModel() {
             current.copy(caffeineLogs = current.caffeineLogs + entry)
         }
         recalculateCaffeineMetrics()
+        persistTodaySnapshot()
+    }
+
+    fun undoLastCaffeine() {
+        _uiState.update { current ->
+            if (current.caffeineLogs.isNotEmpty()) {
+                current.copy(caffeineLogs = current.caffeineLogs.dropLast(1))
+            } else {
+                current
+            }
+        }
+        recalculateCaffeineMetrics()
+        persistTodaySnapshot()
     }
 
     fun removeCaffeineEntry(id: Long) {
@@ -113,6 +167,7 @@ class CaffeineHydrationViewModel : ViewModel() {
             current.copy(caffeineLogs = current.caffeineLogs.filter { it.id != id })
         }
         recalculateCaffeineMetrics()
+        persistTodaySnapshot()
     }
 
     fun resetCaffeine() {
@@ -120,6 +175,7 @@ class CaffeineHydrationViewModel : ViewModel() {
             current.copy(caffeineLogs = emptyList())
         }
         recalculateCaffeineMetrics()
+        persistTodaySnapshot()
     }
 
     private fun recalculateCaffeineMetrics() {
@@ -133,14 +189,11 @@ class CaffeineHydrationViewModel : ViewModel() {
         for (log in logs) {
             val deltaHours = max(0.0, (now - log.timestampMs) / (1000.0 * 3600.0))
             // C(t) = C0 * 0.5^(t / half_life)
-            val decay = Math.pow(0.5, deltaHours / halfLifeHours)
+            val decay = 0.5.pow(deltaHours / halfLifeHours)
             activeMg += log.caffeineMg * decay
         }
 
         // Sleep readiness: Safe restorative sleep threshold is approx < 25 mg in bloodstream
-        // 25 = Active * (0.5)^(t / 5)
-        // ln(25 / Active) = (t / 5) * ln(0.5)
-        // t = 5 * ln(Active / 25) / ln(2)
         val sleepHours = if (activeMg > 25.0) {
             (halfLifeHours * ln(activeMg / 25.0) / ln(2.0)).coerceAtLeast(0.0)
         } else {
@@ -152,6 +205,145 @@ class CaffeineHydrationViewModel : ViewModel() {
                 totalCaffeineConsumedTodayMg = totalToday,
                 activeSystemicCaffeineMg = activeMg,
                 sleepReadinessHoursRemaining = sleepHours
+            )
+        }
+    }
+
+    private fun persistTodaySnapshot() {
+        val state = _uiState.value
+        storage.saveTodaySnapshot(
+            HydrationDailySnapshot(
+                waterIntakeMl = state.waterIntakeMl,
+                waterHistory = state.waterHistory,
+                caffeineLogs = state.caffeineLogs
+            )
+        )
+    }
+
+    // =========================================================================
+    // Lab Reminders & Alerts Actions
+    // =========================================================================
+
+    fun toggleHydrationReminder(enabled: Boolean) {
+        updateReminderSettings { it.copy(hydrationEnabled = enabled) }
+    }
+
+    fun setHydrationInterval(intervalMinutes: Int) {
+        updateReminderSettings { it.copy(hydrationIntervalMinutes = intervalMinutes) }
+    }
+
+    fun setActiveStartTime(hour: Int, minute: Int) {
+        updateReminderSettings {
+            it.copy(
+                activeStartHour = hour.coerceIn(0, 23),
+                activeStartMinute = minute.coerceIn(0, 59)
+            )
+        }
+    }
+
+    fun setActiveEndTime(hour: Int, minute: Int) {
+        updateReminderSettings {
+            it.copy(
+                activeEndHour = hour.coerceIn(0, 23),
+                activeEndMinute = minute.coerceIn(0, 59)
+            )
+        }
+    }
+
+    fun addCustomReminder(
+        type: WellnessReminderType,
+        hour: Int,
+        minute: Int,
+        note: String,
+        repeatDaily: Boolean
+    ) {
+        val reminder = CustomWellnessReminder(
+            id = UUID.randomUUID().toString(),
+            type = type,
+            hour = hour.coerceIn(0, 23),
+            minute = minute.coerceIn(0, 59),
+            note = note.trim(),
+            repeatDaily = repeatDaily,
+            isEnabled = true
+        )
+        updateReminderSettings { settings ->
+            settings.copy(customReminders = settings.customReminders + reminder)
+        }
+    }
+
+    fun toggleCustomReminder(reminderId: String, enabled: Boolean) {
+        updateReminderSettings { settings ->
+            settings.copy(
+                customReminders = settings.customReminders.map { r ->
+                    if (r.id == reminderId) r.copy(isEnabled = enabled) else r
+                }
+            )
+        }
+    }
+
+    fun deleteCustomReminder(reminderId: String) {
+        WellnessReminderScheduler.cancelCustomReminder(appContext, reminderId)
+        updateReminderSettings { settings ->
+            settings.copy(
+                customReminders = settings.customReminders.filterNot { it.id == reminderId }
+            )
+        }
+    }
+
+    fun toggleCaffeineCutoffAlert(enabled: Boolean) {
+        updateReminderSettings { it.copy(caffeineCutoffEnabled = enabled) }
+    }
+
+    fun setBedtime(hour: Int, minute: Int) {
+        updateReminderSettings {
+            it.copy(
+                bedtimeHour = hour.coerceIn(0, 23),
+                bedtimeMinute = minute.coerceIn(0, 59)
+            )
+        }
+    }
+
+    private fun updateReminderSettings(
+        transform: (WellnessReminderSettings) -> WellnessReminderSettings
+    ) {
+        val updated = transform(_uiState.value.reminderSettings)
+        storage.saveReminderSettings(updated)
+        val (cutoffH, cutoffM) = WellnessReminderCalculator.computeCaffeineCutoffTime(
+            bedtimeHour = updated.bedtimeHour,
+            bedtimeMinute = updated.bedtimeMinute
+        )
+        val inCutoff = WellnessReminderCalculator.isInCaffeineCutoffWindow(
+            nowMillis = System.currentTimeMillis(),
+            bedtimeHour = updated.bedtimeHour,
+            bedtimeMinute = updated.bedtimeMinute
+        )
+        _uiState.update {
+            it.copy(
+                reminderSettings = updated,
+                cutoffHour = cutoffH,
+                cutoffMinute = cutoffM,
+                isInCaffeineCutoffWindow = inCutoff
+            )
+        }
+        WellnessReminderScheduler.syncAllSchedules(appContext, updated)
+    }
+
+    private fun refreshCutoffWindowState() {
+        val settings = _uiState.value.reminderSettings
+        val (cutoffH, cutoffM) = WellnessReminderCalculator.computeCaffeineCutoffTime(
+            bedtimeHour = settings.bedtimeHour,
+            bedtimeMinute = settings.bedtimeMinute
+        )
+        val inCutoff = WellnessReminderCalculator.isInCaffeineCutoffWindow(
+            nowMillis = System.currentTimeMillis(),
+            bedtimeHour = settings.bedtimeHour,
+            bedtimeMinute = settings.bedtimeMinute
+        )
+        _uiState.update {
+            it.copy(
+                cutoffHour = cutoffH,
+                cutoffMinute = cutoffM,
+                isInCaffeineCutoffWindow = inCutoff
             )
         }
     }

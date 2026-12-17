@@ -57,16 +57,16 @@ class DigitalRulerExportTest {
             x = 80f,
             y = 120f,
             radiusPx = 30f,
-            diameterRealWorld = 15.0f,
+            diameterRealWorld = 30.0f,
             areaPx = 2827.4f
         )
-        // 2.0 pixels per nm -> radius in nm = 15 nm, area in nm^2 = PI * 15^2 ≈ 706.86 nm^2
+        // 2.0 pixels per nm -> radius in nm = 15 nm (diameter = 30 nm), area in nm^2 = PI * 15^2 ≈ 706.86 nm^2
         val particle = record.toParticle(pixelsPerUnit = 2.0f)
 
         assertEquals(7, particle.id)
         assertEquals(80f, particle.center.x, 0.01f)
         assertEquals(120f, particle.center.y, 0.01f)
-        assertEquals(15.0f, particle.diameterNm, 0.01f)
+        assertEquals(30.0f, particle.diameterNm, 0.01f)
         assertEquals(706.86f, particle.areaNm2, 1.0f)
     }
 
